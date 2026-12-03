@@ -65,16 +65,59 @@ jobs:
             --out WontBeScamsunged.apk \
             androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
 
-      - name: Upload APK
+      # One artifact: a systemless KernelSU/Magisk module ZIP that carries the
+      # signed APK. customize.sh installs it with `pm`, which writes to
+      # /data/app — never to a read-only partition.
+      - name: Package systemless module ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE=module-stage
+          rm -rf "$STAGE"
+          cp -r module "$STAGE"
+          cp WontBeScamsunged.apk "$STAGE/app.apk"
+
+          # versionCode must always climb; version follows the tag when there is one.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            sed -i "s/^version=.*/version=${GITHUB_REF_NAME#v}/" "$STAGE/module.prop"
+          fi
+          sed -i "s/^versionCode=.*/versionCode=${GITHUB_RUN_NUMBER}/" "$STAGE/module.prop"
+
+          (cd "$STAGE" && zip -rq9 ../wont-be-scamsunged.zip .)
+          echo "--- ZIP contents ---"
+          # Capture to a file rather than piping into grep: with `pipefail`, a
+          # `grep -q` that closes the pipe early makes unzip die of SIGPIPE and
+          # the whole pipeline reads as failure, so a real violation would be
+          # skipped instead of caught.
+          unzip -Z1 wont-be-scamsunged.zip > zip-contents.txt
+          cat zip-contents.txt
+
+          # Systemless guarantee, checked rather than assumed: a module may only
+          # carry files that live under /data/adb/modules. Anything that would be
+          # mounted over a read-only partition defeats the point of the format.
+          if grep -qE '(^|/)(system|vendor|product|system_ext|odm)/' zip-contents.txt; then
+            echo "::error::Not systemless — the ZIP carries a partition mount path"
+            exit 1
+          fi
+          # A shebang (`#!/system/bin/sh`) is an interpreter path, not a write, so
+          # require the partition to be preceded by something other than `!` or a
+          # word character — that still catches `cp … /system/…` and `>…/vendor/…`.
+          if grep -rnE '(^|[^!A-Za-z0-9_])/(system|vendor|product|system_ext|odm)/' module/; then
+            echo "::error::Not systemless — a shipped file references a read-only partition"
+            exit 1
+          fi
+          echo "OK: systemless — no partition paths in the ZIP or in any shipped file"
+
+      - name: Upload module ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: WontBeScamsunged
-          path: WontBeScamsunged.apk
+          name: wont-be-scamsunged-module
+          path: wont-be-scamsunged.zip
 
       # Tags containing "-" (e.g. v0.0-test) build without publishing a release.
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
         uses: softprops/action-gh-release@v2
         with:
-          files: WontBeScamsunged.apk
+          files: wont-be-scamsunged.zip
           generate_release_notes: true

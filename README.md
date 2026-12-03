@@ -13,9 +13,15 @@ Root-powered Material 3 control panel for Samsung's SurfaceFlinger background bl
 - Root (tested on KernelSU)
 - Samsung device with background blur support
 
+## Install
+
+Flash `wont-be-scamsunged.zip` from KernelSU (or Magisk), then open the app and grant root when asked.
+
+It is a **systemless** module: no `system/` tree, so nothing is mounted over a read-only partition. The only writes are the module's own files under `/data/adb/modules` and the companion APK, which `pm install` puts in `/data/app` — both live on `/data` and both go away when you remove the module.
+
 ## Build
 
-Built by GitHub Actions only — push a tag starting with `v` and grab the signed APK from Releases. Tags containing `-` (e.g. `v0.0-test`) build without publishing a release.
+Built by GitHub Actions only — push a tag starting with `v`. A tag produces one artifact, the signed module ZIP, attached to the release; the CI packaging step asserts the ZIP is systemless before it ships. Tags containing `-` (e.g. `v0.0-test`) build without publishing a release.
 
 ## Notes
 

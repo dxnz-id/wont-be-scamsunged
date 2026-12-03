@@ -1,0 +1,6 @@
+id=wont-be-scamsunged
+name=Won't be Scamsunged
+version=1.0.2
+versionCode=10002
+author=dxnz
+description=Control SurfaceFlinger blur algorithm (debug.renderengine.blur_algorithm). Installs the companion app.

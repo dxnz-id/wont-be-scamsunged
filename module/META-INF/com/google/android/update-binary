@@ -1,0 +1,27 @@
+#!/system/bin/sh
+# Recovery entry point. KernelSU and the Magisk manager install ZIPs using
+# their own embedded installer and never execute this file; it exists so the
+# ZIP can also be flashed from recovery.
+umask 022
+
+ui_print() { echo "$1"; }
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+if [ -z "$ZIPFILE" ] || [ ! -f "$ZIPFILE" ]; then
+  ui_print "! No ZIP file given."
+  exit 1
+fi
+
+mount /data 2>/dev/null
+
+if [ -f /data/adb/magisk/util_functions.sh ]; then
+  . /data/adb/magisk/util_functions.sh
+  install_module
+  exit 0
+fi
+
+ui_print "! Magisk's util_functions.sh was not found."
+ui_print "! Flash this ZIP from KernelSU or the Magisk manager instead."
+exit 1
