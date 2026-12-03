@@ -1,0 +1,65 @@
+name: Build Won't be Scamsunged
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Build APK
+        run: gradle assembleRelease
+
+      - name: Generate keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore release.keystore \
+            -alias scamsunged \
+            -keyalg RSA -keysize 2048 \
+            -validity 10000 \
+            -storepass scamsunged \
+            -keypass scamsunged \
+            -dname "CN=WontBeScamsunged, OU=Dev, O=dxnz, L=Jakarta, ST=DKI, C=ID"
+
+      - name: Sign APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          "$APKSIGNER" sign \
+            --ks release.keystore \
+            --ks-pass pass:scamsunged \
+            --key-pass pass:scamsunged \
+            --out WontBeScamsunged.apk \
+            scamsunged/build/outputs/apk/release/scamsunged-release-unsigned.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WontBeScamsunged
+          path: WontBeScamsunged.apk
+
+      # Tags containing "-" (e.g. v0.0-test) build without publishing a release.
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: WontBeScamsunged.apk
+          generate_release_notes: true

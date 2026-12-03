@@ -1,0 +1,2 @@
+rootProject.name = 'wont-be-scamsunged'
+include ':scamsunged'
