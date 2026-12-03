@@ -28,16 +28,17 @@ public class Hook implements IXposedHookLoadPackage {
             }
         };
 
+        boolean hooked = false;
         try {
             XposedHelpers.findAndHookMethod(
                 TARGET_CLASS, lpparam.classLoader, "getBoolean", String.class, callback);
             Log.i("LiveBlur", "hook installed (direct)");
-            return;
+            hooked = true;
         } catch (Throwable t) {
             Log.w("LiveBlur", "direct call failed, trying reflection", t);
         }
 
-        try {
+        if (!hooked) try {
             // reflection matches by name+params only, immune to return-type mismatch
             Class<?> xh = Class.forName("de.robv.android.xposed.XposedHelpers");
             Method m = xh.getMethod("findAndHookMethod",
@@ -55,6 +56,40 @@ public class Hook implements IXposedHookLoadPackage {
                         Log.e("LiveBlur", "runtime API candidate: " + m);
                 }
             } catch (Throwable ignored) { }
+        }
+
+        // CoreRune.<clinit> runs before this hook can take effect (zygote preload),
+        // so its blur flags are already false in this process - force them on.
+        forceCoreRuneFlag(lpparam.classLoader, "FW_WINDOW_BLUR_SUPPORTED");
+        forceCoreRuneFlag(lpparam.classLoader, "FW_STACKED_BLUR_SUPPORTED");
+    }
+
+    private static void forceCoreRuneFlag(ClassLoader cl, String name) {
+        try {
+            Class<?> cr = Class.forName("com.samsung.android.rune.CoreRune", true, cl);
+            java.lang.reflect.Field f = cr.getDeclaredField(name);
+            if (f.getBoolean(null)) {
+                Log.i("LiveBlur", name + " already true");
+                return;
+            }
+            try {
+                f.setAccessible(true);
+                f.setBoolean(null, true);
+            } catch (Throwable ignored) { }
+            if (!f.getBoolean(null)) {
+                // static final: route around the final-write check via Unsafe
+                Class<?> u = Class.forName("sun.misc.Unsafe");
+                java.lang.reflect.Field uf = u.getDeclaredField("theUnsafe");
+                uf.setAccessible(true);
+                Object unsafe = uf.get(null);
+                long off = (Long) u.getMethod("objectFieldOffset", java.lang.reflect.Field.class)
+                        .invoke(unsafe, f);
+                u.getMethod("putBoolean", Object.class, long.class, boolean.class)
+                        .invoke(unsafe, null, off, true);
+            }
+            Log.i("LiveBlur", "force " + name + " -> " + f.getBoolean(null));
+        } catch (Throwable t) {
+            Log.e("LiveBlur", "force " + name + " failed", t);
         }
     }
 }

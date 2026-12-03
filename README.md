@@ -14,6 +14,8 @@ This module hooks `SemFloatingFeature.getBoolean()` in the `com.android.systemui
 - Window blur in dialogs
 - Stacked/live blur rendering
 
+Because `CoreRune.<clinit>` runs before LSPosed can install the hook (its blur flags are already `false` when SystemUI starts), the module also force-sets `CoreRune.FW_WINDOW_BLUR_SUPPORTED` and `CoreRune.FW_STACKED_BLUR_SUPPORTED` to `true` at load time. Without this, `View.semSetBlurInfo` rejects blur with "This model doesn't support window blur!".
+
 ## Requirements
 
 - LSPosed (Zygisk or Riru)
