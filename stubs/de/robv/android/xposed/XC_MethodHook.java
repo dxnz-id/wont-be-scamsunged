@@ -3,6 +3,10 @@ package de.robv.android.xposed;
 import java.lang.reflect.Member;
 
 public abstract class XC_MethodHook {
+    public static class Unhook {
+        public void unhook() {}
+    }
+
     public static class MethodHookParam {
         public Object thisObject;
         public Object[] args;
