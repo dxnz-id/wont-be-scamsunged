@@ -2,6 +2,9 @@ name: Build Won't be Scamsunged
 
 on:
   push:
+    # Master runs populate the Gradle cache in the default-branch scope — the only
+    # place tag builds are allowed to restore from (caches are scoped per tag).
+    branches: [master]
     tags: ['v*']
   workflow_dispatch:
 
@@ -22,10 +25,24 @@ jobs:
           java-version: '17'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        # v3 talks to the retired cache-service API, so every restore died with a 400
+        # and each run re-downloaded all dependencies (hitting Maven Central's 429).
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Build APK
-        run: ./gradlew assembleRelease
+        shell: bash
+        run: |
+          # Maven Central rate-limits the runner IP. Retry only that case, so a real
+          # compile error still fails on the first attempt instead of burning three.
+          for attempt in 1 2 3; do
+            if ./gradlew assembleRelease 2>&1 | tee build.log; then
+              exit 0
+            fi
+            grep -q "429" build.log || exit 1
+            echo "Maven Central 429 (attempt $attempt of 3) — retrying in 45s"
+            sleep 45
+          done
+          exit 1
 
       - name: Generate keystore
         run: |
