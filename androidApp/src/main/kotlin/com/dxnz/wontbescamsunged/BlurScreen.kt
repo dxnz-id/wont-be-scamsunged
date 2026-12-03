@@ -1,27 +1,37 @@
 package com.dxnz.wontbescamsunged
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,8 +39,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,70 +82,125 @@ fun BlurScreen() {
 
     LaunchedEffect(Unit) { refresh(first = true) }
 
+    val scrollBehavior =
+        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val rootOk = status?.rootOk != false
+
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Won't be Scamsunged") }) },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("Won't be Scamsunged") },
+                actions = {
+                    IconButton(
+                        onClick = { scope.launch { refresh(first = false) } },
+                        enabled = !busy,
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+            )
+        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp),
         ) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Status", style = MaterialTheme.typography.titleMedium)
-                        TextButton(
-                            onClick = { scope.launch { refresh(first = false) } },
-                            enabled = !busy,
-                        ) { Text("Refresh") }
-                    }
-                    if (loading && status == null) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    StatusRow("Active algorithm", status?.activeLabel ?: if (loading) "…" else "—")
-                    StatusRow("Prop", status?.prop?.ifEmpty { "—" } ?: "—")
-                    StatusRow("SurfaceFlinger PID", status?.sfPid?.ifEmpty { "—" } ?: "—")
-                    StatusRow(
+            if (loading && status == null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = if (rootOk) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                },
+                shape = MaterialTheme.shapes.large,
+            ) {
+                ListItem(
+                    leadingContent = {
+                        Icon(
+                            imageVector = if (rootOk) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.Warning
+                            },
+                            contentDescription = null,
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = if (rootOk) "Working" else "Root not granted",
+                            style = MaterialTheme.typography.titleMedium,
+                            // ListItem defaults to onSurface; match the tonal card's icon.
+                            color = LocalContentColor.current,
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = when {
+                                loading && status == null -> "Reading SurfaceFlinger state…"
+                                rootOk -> "Active algorithm: ${status?.activeLabel ?: "—"}"
+                                else -> "Allow root in KernelSU, then refresh."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalContentColor.current.copy(alpha = 0.7f),
+                        )
+                    },
+                    trailingContent = {
+                        if (rootOk && status != null) {
+                            StatusTag(if (status?.persist == true) "Saved" else "This boot")
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+
+            Card(shape = MaterialTheme.shapes.large) {
+                Column {
+                    InfoRow("Prop", status?.prop?.ifEmpty { "—" } ?: "—")
+                    HorizontalDivider()
+                    InfoRow("SurfaceFlinger PID", status?.sfPid?.ifEmpty { "—" } ?: "—")
+                    HorizontalDivider()
+                    InfoRow(
                         "Persist module",
                         if (status?.persist == true) "installed" else "not installed",
                     )
-                    if (status?.rootOk == false) {
-                        Text(
-                            "Root not granted — allow in KernelSU, then tap Refresh.",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    message?.let {
-                        Text(
-                            it,
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
                 }
             }
 
             Text("Algorithm", style = MaterialTheme.typography.titleMedium)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ALGOS.forEachIndexed { i, algo ->
-                    SegmentedButton(
-                        selected = selected == algo.id,
-                        onClick = { if (!busy) selected = algo.id },
-                        shape = SegmentedButtonDefaults.itemShape(index = i, count = ALGOS.size),
-                        enabled = !busy,
-                    ) {
-                        Text(algo.label)
+            Card(shape = MaterialTheme.shapes.large) {
+                Column {
+                    ALGOS.forEachIndexed { i, algo ->
+                        val isSelected = selected == algo.id
+                        ListItem(
+                            modifier = Modifier.clickable { if (!busy) selected = algo.id },
+                            headlineContent = {
+                                Text(
+                                    text = algo.label,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else null,
+                                )
+                            },
+                            trailingContent = {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                        if (i != ALGOS.lastIndex) HorizontalDivider()
                     }
                 }
             }
@@ -149,30 +215,40 @@ fun BlurScreen() {
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            message?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Persist on boot", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Save the selected algorithm to a KernelSU module, restored at every boot.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = status?.persist == true,
-                    onCheckedChange = { confirmPersist = it },
-                    enabled = !busy && selected != null,
+            Card(shape = MaterialTheme.shapes.large) {
+                ListItem(
+                    headlineContent = { Text("Persist on boot") },
+                    supportingContent = {
+                        Text(
+                            "Save the selected algorithm to a KernelSU module, " +
+                                "restored at every boot.",
+                            color = LocalContentColor.current.copy(alpha = 0.7f),
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = status?.persist == true,
+                            onCheckedChange = { confirmPersist = it },
+                            enabled = !busy && selected != null,
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
             }
 
             Text(
-                "v1.0 · requires root (KernelSU) · controls SurfaceFlinger blur only",
+                text = "v1.0 · requires root (KernelSU) · controls SurfaceFlinger blur only",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
             )
         }
     }
@@ -267,16 +343,27 @@ fun BlurScreen() {
 }
 
 @Composable
-private fun StatusRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+private fun StatusTag(label: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        shape = MaterialTheme.shapes.small,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
         Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
+            text = label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
         )
     }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    ListItem(
+        headlineContent = { Text(label) },
+        trailingContent = {
+            Text(value, fontWeight = FontWeight.SemiBold)
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
 }
