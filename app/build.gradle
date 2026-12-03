@@ -18,3 +18,9 @@ android {
         }
     }
 }
+
+// Xposed API stubs for compile time only — must NOT be packaged into classes.dex,
+// otherwise they shadow the real API at runtime and LSPosed rejects the module.
+dependencies {
+    compileOnly files("$rootDir/build/stubs.jar")
+}

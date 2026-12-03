@@ -26,6 +26,12 @@ jobs:
         with:
           gradle-version: '8.5'
 
+      - name: Compile Xposed API stubs (compile-only)
+        run: |
+          mkdir -p build/stub-classes
+          javac --release 11 -d build/stub-classes $(find stubs -name '*.java')
+          jar cf build/stubs.jar -C build/stub-classes .
+
       - name: Build APK
         run: gradle assembleRelease
 

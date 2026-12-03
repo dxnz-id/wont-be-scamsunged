@@ -1,5 +1,6 @@
 package com.liveblur;
 
+import android.util.Log;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -9,6 +10,7 @@ public class Hook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         if (!"com.android.systemui".equals(lpparam.packageName)) return;
+        Log.i("LiveBlur", "loaded in " + lpparam.packageName);
 
         try {
             XposedHelpers.findAndHookMethod(
@@ -20,13 +22,15 @@ public class Hook implements IXposedHookLoadPackage {
                     protected void beforeHookedMethod(MethodHookParam param) {
                         String key = (String) param.args[0];
                         if (key != null && key.contains("3D_SURFACE_TRANSITION_FLAG")) {
+                            Log.i("LiveBlur", "intercept " + key + " -> true");
                             param.setResult(true);
                         }
                     }
                 }
             );
+            Log.i("LiveBlur", "hook installed");
         } catch (Throwable t) {
-            // class/method not found — fail silently, don't crash SystemUI
+            Log.e("LiveBlur", "hook failed", t);
         }
     }
 }
