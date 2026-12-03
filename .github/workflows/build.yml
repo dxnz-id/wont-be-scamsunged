@@ -44,24 +44,37 @@ jobs:
           done
           exit 1
 
-      - name: Generate keystore
+      # Optional repo secret KEYSTORE_B64 (base64 of a .keystore) keeps the
+      # signature stable across runs, so an upgrade installs over the existing
+      # app instead of falling back to uninstall+install in customize.sh.
+      # Alias is always `scamsunged`; password is KEYSTORE_PASS, else `scamsunged`.
+      - name: Prepare keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          keytool -genkeypair -v \
-            -keystore release.keystore \
-            -alias scamsunged \
-            -keyalg RSA -keysize 2048 \
-            -validity 10000 \
-            -storepass scamsunged \
-            -keypass scamsunged \
-            -dname "CN=WontBeScamsunged, OU=Dev, O=dxnz, L=Jakarta, ST=DKI, C=ID"
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias scamsunged \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -storepass scamsunged \
+              -keypass scamsunged \
+              -dname "CN=WontBeScamsunged, OU=Dev, O=dxnz, L=Jakarta, ST=DKI, C=ID"
+          fi
+          echo "STOREPASS=${KEYSTORE_PASS:-scamsunged}" >> "$GITHUB_ENV"
 
       - name: Sign APK
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
           "$APKSIGNER" sign \
             --ks release.keystore \
-            --ks-pass pass:scamsunged \
-            --key-pass pass:scamsunged \
+            --ks-pass "pass:$STOREPASS" \
+            --key-pass "pass:$STOREPASS" \
             --out WontBeScamsunged.apk \
             androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
 

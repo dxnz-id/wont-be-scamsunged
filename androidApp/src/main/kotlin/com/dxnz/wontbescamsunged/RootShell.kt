@@ -1,7 +1,5 @@
 package com.dxnz.wontbescamsunged
 
-import android.content.Context
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 object RootShell {
@@ -54,21 +52,22 @@ data class BlurStatus(
     val prop: String,
     val active: String?,
     val activeLabel: String,
+    /** Value pinned in the module's system.prop — what applies at the next boot. */
+    val boot: String,
     val sfPid: String,
-    val persist: Boolean,
     val rootOk: Boolean,
 )
 
 object BlurRepo {
 
     const val PROP = "debug.renderengine.blur_algorithm"
-    const val MODULE_DIR = "/data/adb/modules/scamsunged-algo"
+    const val MODULE_DIR = "/data/adb/modules/wont-be-scamsunged"
 
     fun load(): BlurStatus {
         val prop = RootShell.getprop(PROP)
         val log = RootShell.su("logcat -d -b all -s RenderEngine")
         val pid = RootShell.su("pidof surfaceflinger")
-        val persist = RootShell.su("test -d $MODULE_DIR && echo YES")
+        val file = RootShell.su("cat $MODULE_DIR/system.prop 2>/dev/null")
 
         // Last "Background Blurs Enabled (...)" line = algorithm chosen at SF init.
         val line = log.out.lineSequence()
@@ -80,6 +79,10 @@ object BlurRepo {
             line.contains("Kawase") -> "kawase"
             else -> null
         }
+        val boot = file.out.lineSequence()
+            .firstOrNull { it.startsWith("$PROP=") }
+            ?.substringAfter('=')
+            ?: ""
         return BlurStatus(
             prop = prop,
             active = active,
@@ -89,9 +92,9 @@ object BlurRepo {
                 "kawase" -> "Kawase (legacy)"
                 else -> "unknown"
             },
+            boot = boot,
             sfPid = pid.out.trim(),
-            persist = persist.out.contains("YES"),
-            rootOk = log.ok || pid.ok || persist.ok,
+            rootOk = log.ok || pid.ok || file.ok,
         )
     }
 
@@ -102,27 +105,12 @@ object BlurRepo {
         return true
     }
 
-    /** Install KernelSU module whose system.prop pins the chosen algorithm. */
-    fun writePersist(context: Context, algo: String): Boolean {
-        val cache = context.cacheDir
-        val mod = File(cache, "sc_module.prop").apply {
-            writeText(
-                "id=scamsunged-algo\n" +
-                    "name=Scamsunged Blur Algorithm\n" +
-                    "version=1.0\n" +
-                    "versionCode=1\n" +
-                    "author=dxnz\n" +
-                    "description=Persist $PROP across reboots\n"
-            )
-        }
-        val sys = File(cache, "sc_system.prop").apply {
-            writeText("$PROP=$algo\n")
-        }
-        val a = RootShell.su("mkdir -p $MODULE_DIR")
-        val b = RootShell.su("cp ${mod.absolutePath} $MODULE_DIR/module.prop")
-        val c = RootShell.su("cp ${sys.absolutePath} $MODULE_DIR/system.prop")
-        return a.ok && b.ok && c.ok
-    }
-
-    fun clearPersist(): Boolean = RootShell.su("rm -rf $MODULE_DIR").ok
+    /**
+     * Pin the algorithm for the next boot by writing this module's own
+     * system.prop. Merged into the app module in v1.0.4: a second module
+     * setting the same key would race it at boot, and which one wins depends
+     * on read_dir order.
+     */
+    fun writePersist(algo: String): Boolean =
+        RootShell.su("echo '$PROP=$algo' > $MODULE_DIR/system.prop").ok
 }

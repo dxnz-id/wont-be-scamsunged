@@ -30,11 +30,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,12 +58,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class Algo(val id: String, val label: String)
+private data class Algo(val id: String, val label: String, val tip: String)
 
 private val ALGOS = listOf(
-    Algo("kawase", "Kawase"),
-    Algo("kawase2", "Kawase2"),
-    Algo("gaussian", "Gaussian"),
+    Algo("kawase", "Kawase", "The original single-pass Kawase blur."),
+    Algo("kawase2", "Kawase2", "Dual-filtered Kawase — the kawase2 path in SurfaceFlinger."),
+    Algo("gaussian", "Gaussian", "True gaussian blur. Smoothest of the three, and the costliest."),
 )
 
 // encore's md3-list: 16dp on the group's outer corners, 4dp where items meet.
@@ -79,7 +81,6 @@ private fun groupShape(index: Int, count: Int): RoundedCornerShape = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BlurScreen() {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var status by remember { mutableStateOf<BlurStatus?>(null) }
@@ -88,20 +89,31 @@ fun BlurScreen() {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmApply by remember { mutableStateOf(false) }
-    var confirmPersist by remember { mutableStateOf<Boolean?>(null) }
 
     suspend fun refresh(first: Boolean) {
         if (status == null) loading = true
         val s = withContext(Dispatchers.IO) { BlurRepo.load() }
         status = s
-        if (first && selected == null) selected = s.active
+        // Prefer what SurfaceFlinger actually loaded; fall back to what the
+        // module has pinned, which is all we know before the first soft reboot.
+        if (first && selected == null) {
+            selected = s.active ?: s.boot.takeIf { it.isNotEmpty() }
+        }
         loading = false
     }
 
     LaunchedEffect(Unit) { refresh(first = true) }
 
     val rootOk = status?.rootOk != false
-    val applyEnabled = !busy && selected != null && selected != status?.active
+    val s = status
+    val applyEnabled = !busy && selected != null && selected != s?.active
+    // `active` is what SurfaceFlinger actually loaded, `boot` is what
+    // system.prop has pinned. They differ while a change awaits a reboot.
+    val syncTag = when {
+        s == null || s.active == null -> "Unknown"
+        s.active == s.boot -> "In sync"
+        else -> "Pending reboot"
+    }
 
     Column(
         modifier = Modifier
@@ -122,11 +134,13 @@ fun BlurScreen() {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                onClick = { scope.launch { refresh(first = false) } },
-                enabled = !busy,
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+            Tip("Reload status from SurfaceFlinger") {
+                IconButton(
+                    onClick = { scope.launch { refresh(first = false) } },
+                    enabled = !busy,
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                }
             }
         }
 
@@ -173,7 +187,11 @@ fun BlurScreen() {
                             )
                             if (rootOk && status != null) {
                                 Spacer(Modifier.width(8.dp))
-                                StatusTag(if (status?.persist == true) "Saved" else "This boot")
+                                Tip(
+                                    "In sync: SurfaceFlinger already runs what is pinned " +
+                                        "for the next boot. Pending reboot: still running " +
+                                        "the previous value until the next reboot."
+                                ) { StatusTag(syncTag) }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -204,16 +222,19 @@ fun BlurScreen() {
                         Icons.Rounded.Info,
                         "Prop",
                         status?.prop?.ifEmpty { "—" } ?: "—",
+                        tip = "The property SurfaceFlinger reads when it starts.",
                     )
                     InfoRow(
                         Icons.Rounded.Build,
                         "SurfaceFlinger PID",
                         status?.sfPid?.ifEmpty { "—" } ?: "—",
+                        tip = "The running SurfaceFlinger process. Changes whenever it restarts.",
                     )
                     InfoRow(
                         Icons.Rounded.Settings,
-                        "Persist module",
-                        if (status?.persist == true) "installed" else "not installed",
+                        "On next boot",
+                        status?.boot?.ifEmpty { "stock (no system.prop)" } ?: "—",
+                        tip = "Pinned in this module's system.prop, so it is restored after every reboot.",
                     )
                 }
             }
@@ -228,70 +249,79 @@ fun BlurScreen() {
             Column {
                 ALGOS.forEachIndexed { i, algo ->
                     val isSelected = selected == algo.id
-                    Surface(
-                        onClick = { if (!busy) selected = algo.id },
-                        enabled = !busy,
-                        shape = groupShape(i, ALGOS.size),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Tip(algo.tip) {
+                        Surface(
+                            onClick = { if (!busy) selected = algo.id },
+                            enabled = !busy,
+                            shape = groupShape(i, ALGOS.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            Text(
-                                text = algo.label,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = { if (!busy) selected = algo.id },
-                                enabled = !busy,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = algo.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { if (!busy) selected = algo.id },
+                                    enabled = !busy,
+                                )
+                            }
                         }
                     }
                 }
             }
 
             // ── Apply ────────────────────────────────────────────────
-            Surface(
-                onClick = { confirmApply = true },
-                enabled = applyEnabled,
-                shape = RoundedCornerShape(12.dp),
-                color = if (applyEnabled) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-                contentColor = if (applyEnabled) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            Tip(
+                "Writes the chosen algorithm to system.prop so it survives " +
+                    "reboots, then restarts SurfaceFlinger to apply it now."
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                Surface(
+                    onClick = { confirmApply = true },
+                    enabled = applyEnabled,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (applyEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    contentColor = if (applyEnabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 ) {
-                    Text(
-                        text = if (busy) "Working…" else "Apply & restart SurfaceFlinger",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = when {
-                            busy -> "Restarting SurfaceFlinger…"
-                            applyEnabled -> "The screen goes dark for a few seconds."
-                            else -> "Already active — pick a different algorithm."
-                        },
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                    ) {
+                        Text(
+                            text = if (busy) "Working…" else "Apply & restart SurfaceFlinger",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = when {
+                                busy -> "Restarting SurfaceFlinger…"
+                                applyEnabled ->
+                                    "The UI reloads like a soft reboot — screen black, " +
+                                        "back to the lock screen."
+                                else -> "Already active — pick a different algorithm."
+                            },
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
                 }
             }
             if (busy) {
@@ -303,42 +333,6 @@ fun BlurScreen() {
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
-            }
-
-            // ── Persist ──────────────────────────────────────────────
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Persist on boot",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Save the selected algorithm to a KernelSU module, " +
-                                "restored at every boot.",
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(
-                        checked = status?.persist == true,
-                        onCheckedChange = { confirmPersist = it },
-                        enabled = !busy && selected != null,
-                    )
-                }
             }
 
             Text(
@@ -355,10 +349,19 @@ fun BlurScreen() {
             onDismissRequest = { confirmApply = false },
             title = { Text("Restart SurfaceFlinger?") },
             text = {
-                Text(
-                    "The screen will go dark for a few seconds while SurfaceFlinger " +
-                        "restarts with the selected algorithm."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "The blur algorithm is applied by restarting SurfaceFlinger. " +
+                            "Your UI will reload like a soft reboot — the screen goes " +
+                            "black and comes back to the lock screen. Apps stay open, " +
+                            "nothing is lost."
+                    )
+                    ConfirmRow("Active now", s?.activeLabel ?: "—")
+                    ConfirmRow(
+                        "Will become",
+                        ALGOS.firstOrNull { it.id == selected }?.label ?: "—",
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -370,71 +373,63 @@ fun BlurScreen() {
                             message = null
                             val ok = withContext(Dispatchers.IO) { BlurRepo.apply(algo) }
                             if (ok) {
-                                if (status?.persist == true) {
-                                    withContext(Dispatchers.IO) {
-                                        BlurRepo.writePersist(context, algo)
-                                    }
+                                val pinned = withContext(Dispatchers.IO) {
+                                    BlurRepo.writePersist(algo)
                                 }
                                 delay(5000)
                                 refresh(first = false)
-                                message = "Applied — status refreshed"
+                                message = if (pinned) {
+                                    "Applied — status refreshed"
+                                } else {
+                                    "Applied live, but pinning for next boot failed"
+                                }
                             } else {
                                 message = "setprop failed — root denied?"
                             }
                             busy = false
                         }
                     },
-                ) { Text("Apply") }
+                ) { Text("Restart") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmApply = false }) { Text("Cancel") }
             },
         )
     }
+}
 
-    confirmPersist?.let { want ->
-        AlertDialog(
-            onDismissRequest = { confirmPersist = null },
-            title = { Text(if (want) "Enable persist?" else "Disable persist?") },
-            text = {
-                Text(
-                    if (want) {
-                        "Writes a KernelSU module with the selected algorithm so it is " +
-                            "restored after every reboot."
-                    } else {
-                        "Removes the KernelSU persist module. The current algorithm stays " +
-                            "until the next full reboot."
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmPersist = null
-                        val algo = selected ?: return@TextButton
-                        scope.launch {
-                            busy = true
-                            val ok = withContext(Dispatchers.IO) {
-                                if (want) {
-                                    BlurRepo.writePersist(context, algo)
-                                } else {
-                                    BlurRepo.clearPersist()
-                                }
-                            }
-                            message = when {
-                                !ok -> "Root command failed"
-                                want -> "Persist module written — active at next boot"
-                                else -> "Persist module removed"
-                            }
-                            refresh(first = false)
-                            busy = false
-                        }
-                    },
-                ) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmPersist = null }) { Text("Cancel") }
-            },
+/**
+ * Reveals [text] on long-press or hover.
+ *
+ * material3 1.2.1 ships no `PlainTooltip` wrapper you call directly —
+ * `TooltipBox`'s `tooltip` slot is a `CaretScope.() -> Unit`, and the styled
+ * plain tooltip is an extension declared on that receiver, so it is invoked
+ * bare inside the lambda.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Tip(text: String, content: @Composable () -> Unit) {
+    val state = rememberTooltipState()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = state,
+    ) { content() }
+}
+
+@Composable
+private fun ConfirmRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -466,30 +461,32 @@ private fun StatusTag(label: String) {
 }
 
 @Composable
-private fun InfoRow(icon: ImageVector, title: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 4.dp).size(20.dp),
-        )
-        Column {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+private fun InfoRow(icon: ImageVector, title: String, value: String, tip: String) {
+    Tip(tip) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp).size(20.dp),
             )
-            Text(
-                text = value,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = value,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

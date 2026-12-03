@@ -6,10 +6,28 @@
 # files under /data/adb/modules and `pm install`, which lands in /data/app.
 # Removing the module undoes both (see uninstall.sh).
 
-ui_print "- Installing Won't be Scamsunged"
-
 APK="$MODPATH/app.apk"
 PKG=com.dxnz.wontbescamsunged
+LEGACY=/data/adb/modules/scamsunged-algo
+SELF=/data/adb/modules/wont-be-scamsunged
+
+# v1.0.4 merges the old scamsunged-algo persist module into this one. Both
+# would otherwise set debug.renderengine.blur_algorithm at boot, and which one
+# wins depends on read_dir order. Take its value first — it is the file the
+# app has actually been writing to — then drop it.
+if [ -f "$LEGACY/system.prop" ]; then
+  cp "$LEGACY/system.prop" "$MODPATH/system.prop"
+  ui_print "- Migrated your algorithm from scamsunged-algo"
+elif [ "$SELF" != "$MODPATH" ] && [ -f "$SELF/system.prop" ]; then
+  # Re-flash: keep the choice made since the last install rather than
+  # resetting it to the shipped default. Guard against $MODPATH already being
+  # the installed directory, where extraction has overwritten the file.
+  cp "$SELF/system.prop" "$MODPATH/system.prop"
+  ui_print "- Kept your existing algorithm"
+fi
+rm -rf "$LEGACY"
+
+ui_print "- Installing Won't be Scamsunged"
 
 if [ ! -f "$APK" ]; then
   ui_print "! app.apk is missing from the module — nothing to install"
@@ -35,3 +53,10 @@ else
     fi
   fi
 fi
+
+# Deliberately no `killall surfaceflinger` here. KernelSU prompts for a soft
+# reboot right after the flash, and ksud's soft_reboot() re-runs
+# on_post_fs_data() — which reloads this module's system.prop — before
+# `start` brings SurfaceFlinger back up. Restarting it here would only add a
+# second soft-reboot-like disruption to the same flash.
+ui_print "- The algorithm applies at the soft reboot KernelSU asks for next."
