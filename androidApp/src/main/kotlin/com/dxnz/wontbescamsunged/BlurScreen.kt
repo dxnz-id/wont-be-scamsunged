@@ -1,37 +1,39 @@
 package com.dxnz.wontbescamsunged
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,12 +41,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.shapes.CircleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -57,6 +63,18 @@ private val ALGOS = listOf(
     Algo("kawase2", "Kawase2"),
     Algo("gaussian", "Gaussian"),
 )
+
+// encore's md3-list: 16dp on the group's outer corners, 4dp where items meet.
+private fun groupShape(index: Int, count: Int): RoundedCornerShape = when {
+    count == 1 -> RoundedCornerShape(16.dp)
+    index == 0 -> RoundedCornerShape(
+        topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp,
+    )
+    index == count - 1 -> RoundedCornerShape(
+        topStart = 4.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp,
+    )
+    else -> RoundedCornerShape(4.dp)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,39 +100,50 @@ fun BlurScreen() {
 
     LaunchedEffect(Unit) { refresh(first = true) }
 
-    val scrollBehavior =
-        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val rootOk = status?.rootOk != false
+    val applyEnabled = !busy && selected != null && selected != status?.active
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            LargeTopAppBar(
-                title = { Text("Won't be Scamsunged") },
-                actions = {
-                    IconButton(
-                        onClick = { scope.launch { refresh(first = false) } },
-                        enabled = !busy,
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Won't be Scamsunged",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
-        },
-    ) { padding ->
+            IconButton(
+                onClick = { scope.launch { refresh(first = false) } },
+                enabled = !busy,
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+            }
+        }
+
         Column(
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp),
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (loading && status == null) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
+            // ── Status ───────────────────────────────────────────────
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = if (rootOk) {
@@ -122,95 +151,148 @@ fun BlurScreen() {
                 } else {
                     MaterialTheme.colorScheme.errorContainer
                 },
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(12.dp),
             ) {
-                ListItem(
-                    leadingContent = {
-                        Icon(
-                            imageVector = if (rootOk) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.Rounded.Warning
-                            },
-                            contentDescription = null,
-                        )
-                    },
-                    headlineContent = {
-                        Text(
-                            text = if (rootOk) "Working" else "Root not granted",
-                            style = MaterialTheme.typography.titleMedium,
-                            // ListItem defaults to onSurface; match the tonal card's icon.
-                            color = LocalContentColor.current,
-                        )
-                    },
-                    supportingContent = {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BlurGlyph(diameter = 72.dp, color = LocalContentColor.current)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = when {
+                                    loading && status == null -> "Reading state…"
+                                    rootOk -> "Working"
+                                    else -> "Root not granted"
+                                },
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (rootOk && status != null) {
+                                Spacer(Modifier.width(8.dp))
+                                StatusTag(if (status?.persist == true) "Saved" else "This boot")
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = when {
                                 loading && status == null -> "Reading SurfaceFlinger state…"
                                 rootOk -> "Active algorithm: ${status?.activeLabel ?: "—"}"
                                 else -> "Allow root in KernelSU, then refresh."
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LocalContentColor.current.copy(alpha = 0.7f),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
                         )
-                    },
-                    trailingContent = {
-                        if (rootOk && status != null) {
-                            StatusTag(if (status?.persist == true) "Saved" else "This boot")
-                        }
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
+                    }
+                }
             }
 
-            Card(shape = MaterialTheme.shapes.large) {
-                Column {
-                    InfoRow("Prop", status?.prop?.ifEmpty { "—" } ?: "—")
-                    HorizontalDivider()
-                    InfoRow("SurfaceFlinger PID", status?.sfPid?.ifEmpty { "—" } ?: "—")
-                    HorizontalDivider()
+            // ── Device info ──────────────────────────────────────────
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     InfoRow(
+                        Icons.Rounded.Info,
+                        "Prop",
+                        status?.prop?.ifEmpty { "—" } ?: "—",
+                    )
+                    InfoRow(
+                        Icons.Rounded.Build,
+                        "SurfaceFlinger PID",
+                        status?.sfPid?.ifEmpty { "—" } ?: "—",
+                    )
+                    InfoRow(
+                        Icons.Rounded.Settings,
                         "Persist module",
                         if (status?.persist == true) "installed" else "not installed",
                     )
                 }
             }
 
-            Text("Algorithm", style = MaterialTheme.typography.titleMedium)
-            Card(shape = MaterialTheme.shapes.large) {
-                Column {
-                    ALGOS.forEachIndexed { i, algo ->
-                        val isSelected = selected == algo.id
-                        ListItem(
-                            modifier = Modifier.clickable { if (!busy) selected = algo.id },
-                            headlineContent = {
-                                Text(
-                                    text = algo.label,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else null,
-                                )
-                            },
-                            trailingContent = {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
-                        if (i != ALGOS.lastIndex) HorizontalDivider()
+            // ── Algorithm ────────────────────────────────────────────
+            Text(
+                text = "Algorithm",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column {
+                ALGOS.forEachIndexed { i, algo ->
+                    val isSelected = selected == algo.id
+                    Surface(
+                        onClick = { if (!busy) selected = algo.id },
+                        enabled = !busy,
+                        shape = groupShape(i, ALGOS.size),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = algo.label,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { if (!busy) selected = algo.id },
+                                enabled = !busy,
+                            )
+                        }
                     }
                 }
             }
 
-            Button(
+            // ── Apply ────────────────────────────────────────────────
+            Surface(
                 onClick = { confirmApply = true },
-                enabled = !busy && selected != null && selected != status?.active,
-                modifier = Modifier.fillMaxWidth(),
+                enabled = applyEnabled,
+                shape = RoundedCornerShape(12.dp),
+                color = if (applyEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                contentColor = if (applyEnabled) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             ) {
-                Text(if (busy) "Working…" else "Apply & restart SurfaceFlinger")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                ) {
+                    Text(
+                        text = if (busy) "Working…" else "Apply & restart SurfaceFlinger",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            busy -> "Restarting SurfaceFlinger…"
+                            applyEnabled -> "The screen goes dark for a few seconds."
+                            else -> "Already active — pick a different algorithm."
+                        },
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
             }
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -218,37 +300,52 @@ fun BlurScreen() {
             message?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
 
-            Card(shape = MaterialTheme.shapes.large) {
-                ListItem(
-                    headlineContent = { Text("Persist on boot") },
-                    supportingContent = {
+            // ── Persist ──────────────────────────────────────────────
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            "Save the selected algorithm to a KernelSU module, " +
+                            text = "Persist on boot",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Save the selected algorithm to a KernelSU module, " +
                                 "restored at every boot.",
-                            color = LocalContentColor.current.copy(alpha = 0.7f),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = status?.persist == true,
-                            onCheckedChange = { confirmPersist = it },
-                            enabled = !busy && selected != null,
-                        )
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = status?.persist == true,
+                        onCheckedChange = { confirmPersist = it },
+                        enabled = !busy && selected != null,
+                    )
+                }
             }
 
             Text(
-                text = "v1.0 · requires root (KernelSU) · controls SurfaceFlinger blur only",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Requires root (KernelSU) · Controls SurfaceFlinger blur only",
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 12.dp),
             )
         }
     }
@@ -342,28 +439,57 @@ fun BlurScreen() {
     }
 }
 
+/** The launcher mark: a soft disc fading into a solid core, read as "blurred". */
+@Composable
+private fun BlurGlyph(diameter: Dp, color: Color) {
+    Canvas(Modifier.size(diameter)) {
+        val r = this.size.minDimension / 2f
+        drawCircle(color = color.copy(alpha = 0.35f), radius = r)
+        drawCircle(color = color, radius = r * 0.5f)
+    }
+}
+
 @Composable
 private fun StatusTag(label: String) {
     Surface(
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        shape = MaterialTheme.shapes.small,
+        shape = CircleShape,
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
-    ListItem(
-        headlineContent = { Text(label) },
-        trailingContent = {
-            Text(value, fontWeight = FontWeight.SemiBold)
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+private fun InfoRow(icon: ImageVector, title: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 4.dp).size(20.dp),
+        )
+        Column {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = value,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
