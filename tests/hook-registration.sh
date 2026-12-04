@@ -46,7 +46,11 @@ grep -q '<item>com.android.systemui</item>' androidApp/src/main/res/values/array
   || { echo "FAIL: xposed_scope does not target com.android.systemui"; exit 1; }
 grep -q '<item>com.sec.android.app.launcher</item>' androidApp/src/main/res/values/arrays.xml \
   || { echo "FAIL: xposed_scope does not target One UI Home"; exit 1; }
+grep -q '<item>com.sec.android.app.camera</item>' androidApp/src/main/res/values/arrays.xml \
+  || { echo "FAIL: xposed_scope does not target the camera"; exit 1; }
 grep -q 'com.sec.android.app.launcher' "$HOOK" \
   || { echo "FAIL: Hook.kt does not accept the One UI Home package"; exit 1; }
+grep -q 'com.sec.android.app.camera' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not accept the camera package"; exit 1; }
 
-echo "PASS: hook registered, scoped to SystemUI + One UI Home"
+echo "PASS: hook registered, scoped to SystemUI + One UI Home + camera"

@@ -32,17 +32,23 @@ class Hook : IXposedHookLoadPackage {
             // module forces — window blur snapshot timing.
             "FW_WINDOW_BLUR_SNAPSHOT_AFTER_PREDRAW",
         )
+        // Mirrors res/values/arrays.xml, the scope LSPosed reads. Every entry
+        // is a process of its own: CoreRune statics are per-process, so
+        // scoping SystemUI alone never reaches the flags the others read.
+        // One UI Home draws the app switcher and app drawer; the camera
+        // queries the 3D-surface flag and carries view-blur code.
+        val SCOPED_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.sec.android.app.launcher",
+            "com.sec.android.app.camera",
+        )
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam): Unit {
         // First line, before any filtering: its presence is the only proof the
         // framework loaded us at all (see the plan's Review Focus 4).
         Log.i(TAG, "loaded in ${lpparam.packageName}")
-        // The app switcher is One UI Home (Quickstep), a process of its own:
-        // CoreRune statics are per-process, so SystemUI-only scoping never
-        // reaches the flags the recents side reads.
-        val pkg = lpparam.packageName
-        if (pkg != "com.android.systemui" && pkg != "com.sec.android.app.launcher") return
+        if (lpparam.packageName !in SCOPED_PACKAGES) return
 
         hookFloatingFeature(lpparam.classLoader)
         for (name in FLAG_CANDIDATES) forceCoreRuneFlag(lpparam.classLoader, name)

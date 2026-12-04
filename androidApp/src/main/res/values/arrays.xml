@@ -4,5 +4,7 @@
         <item>com.android.systemui</item>
         <!-- The app switcher (Quickstep recents) runs here, not in SystemUI. -->
         <item>com.sec.android.app.launcher</item>
+        <!-- Camera queries the 3D-surface flag and carries view-blur code. -->
+        <item>com.sec.android.app.camera</item>
     </string-array>
 </resources>
