@@ -54,6 +54,8 @@ data class BlurStatus(
     val activeLabel: String,
     /** Value pinned in the module's system.prop — what applies at the next boot. */
     val boot: String,
+    /** Whether SurfaceFlinger renders blur at all; null = prop unset or unreadable. */
+    val blurOn: Boolean?,
     val sfPid: String,
     val rootOk: Boolean,
 )
@@ -83,6 +85,9 @@ object BlurRepo {
             .firstOrNull { it.startsWith("$PROP=") }
             ?.substringAfter('=')
             ?: ""
+        // "" (unset or unreadable) stays null: unknown must not read as "off".
+        val blurOn = RootShell.getprop("ro.surface_flinger.supports_background_blur")
+            .let { if (it.isEmpty()) null else it == "1" }
         return BlurStatus(
             prop = prop,
             active = active,
@@ -93,6 +98,7 @@ object BlurRepo {
                 else -> "unknown"
             },
             boot = boot,
+            blurOn = blurOn,
             sfPid = pid.out.trim(),
             rootOk = log.ok || pid.ok || file.ok,
         )
@@ -104,6 +110,16 @@ object BlurRepo {
         RootShell.su("killall surfaceflinger")
         return true
     }
+
+    /**
+     * ro.* rejects setprop, so this needs resetprop. Returns false when it is
+     * unreachable — the module's system.prop still fixes it at the next boot.
+     */
+    fun ensureBlurSwitch(): Boolean =
+        RootShell.su(
+            "resetprop ro.surface_flinger.supports_background_blur 1 && " +
+                "resetprop ro.surface_flinger.blur_disabled_by_default 0"
+        ).ok
 
     /**
      * Pin the algorithm for the next boot by writing this module's own

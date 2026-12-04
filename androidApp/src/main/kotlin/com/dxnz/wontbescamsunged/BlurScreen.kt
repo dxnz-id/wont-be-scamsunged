@@ -106,7 +106,8 @@ fun BlurScreen() {
 
     val rootOk = status?.rootOk != false
     val s = status
-    val applyEnabled = !busy && selected != null && selected != s?.active
+    val applyEnabled = !busy && selected != null &&
+        (selected != s?.active || s?.blurOn == false)
     // `active` is what SurfaceFlinger actually loaded, `boot` is what
     // system.prop has pinned. They differ while a change awaits a reboot.
     val syncTag = when {
@@ -236,6 +237,17 @@ fun BlurScreen() {
                         status?.boot?.ifEmpty { "stock (no system.prop)" } ?: "—",
                         tip = "Pinned in this module's system.prop, so it is restored after every reboot.",
                     )
+                    InfoRow(
+                        Icons.Rounded.Info,
+                        "Blur switch",
+                        when (s?.blurOn) {
+                            true -> "on"
+                            false -> "off"
+                            null -> "—"
+                        },
+                        tip = "Whether SurfaceFlinger renders blur at all " +
+                            "(ro.surface_flinger.supports_background_blur).",
+                    )
                 }
             }
 
@@ -315,7 +327,8 @@ fun BlurScreen() {
                                 busy -> "Restarting SurfaceFlinger…"
                                 applyEnabled ->
                                     "The UI reloads like a soft reboot — screen black, " +
-                                        "back to the lock screen."
+                                        "back to the lock screen." +
+                                        if (s?.blurOn == false) " Also turns the blur switch on." else ""
                                 else -> "Already active — pick a different algorithm."
                             },
                             fontSize = 12.sp,
@@ -361,6 +374,14 @@ fun BlurScreen() {
                         "Will become",
                         ALGOS.firstOrNull { it.id == selected }?.label ?: "—",
                     )
+                    ConfirmRow(
+                        "Blur switch",
+                        when (s?.blurOn) {
+                            true -> "on"
+                            false -> "off → on"
+                            null -> "—"
+                        },
+                    )
                 }
             },
             confirmButton = {
@@ -371,6 +392,7 @@ fun BlurScreen() {
                         scope.launch {
                             busy = true
                             message = null
+                            val switchOk = withContext(Dispatchers.IO) { BlurRepo.ensureBlurSwitch() }
                             val ok = withContext(Dispatchers.IO) { BlurRepo.apply(algo) }
                             if (ok) {
                                 val pinned = withContext(Dispatchers.IO) {
@@ -378,10 +400,13 @@ fun BlurScreen() {
                                 }
                                 delay(5000)
                                 refresh(first = false)
-                                message = if (pinned) {
-                                    "Applied — status refreshed"
+                                message = (
+                                    if (pinned) "Applied — status refreshed"
+                                    else "Applied live, but pinning for next boot failed"
+                                ) + if (switchOk) {
+                                    ""
                                 } else {
-                                    "Applied live, but pinning for next boot failed"
+                                    " · resetprop unavailable — blur switch unchanged until next boot"
                                 }
                             } else {
                                 message = "setprop failed — root denied?"
