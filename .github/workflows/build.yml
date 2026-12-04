@@ -29,6 +29,15 @@ jobs:
         # and each run re-downloaded all dependencies (hitting Maven Central's 429).
         uses: gradle/actions/setup-gradle@v6
 
+      # Shell tests: they read the shipped module files and the production
+      # command strings out of the Kotlin, so they run before any compile.
+      - name: Run shell tests
+        run: |
+          for t in tests/*.sh; do
+            echo "--- $t ---"
+            sh "$t"
+          done
+
       - name: Build APK
         shell: bash
         run: |

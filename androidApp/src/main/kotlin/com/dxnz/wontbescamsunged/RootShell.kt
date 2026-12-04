@@ -122,11 +122,14 @@ object BlurRepo {
         ).ok
 
     /**
-     * Pin the algorithm for the next boot by writing this module's own
-     * system.prop. Merged into the app module in v1.0.4: a second module
+     * Pin the algorithm for the next boot by rewriting only that line in this
+     * module's own system.prop. The file also carries the blur-on lines, so
+     * overwriting it wholesale would drop them and blur could come back off at
+     * the next boot. Merged into the app module in v1.0.4: a second module
      * setting the same key would race it at boot, and which one wins depends
-     * on read_dir order.
+     * on read_dir order. Fails if the line or the file is missing rather than
+     * silently creating a file that holds nothing but the algorithm.
      */
     fun writePersist(algo: String): Boolean =
-        RootShell.su("echo '$PROP=$algo' > $MODULE_DIR/system.prop").ok
+        RootShell.su("sed -i 's/^$PROP=.*/$PROP=$algo/' $MODULE_DIR/system.prop && grep -q '^$PROP=' $MODULE_DIR/system.prop").ok
 }
