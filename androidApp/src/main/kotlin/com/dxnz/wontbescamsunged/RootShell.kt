@@ -112,19 +112,22 @@ object BlurRepo {
     }
 
     /**
-     * Kill SystemUI so the LSPosed hook is applied on the next start, without
-     * a reboot. Matches the exact /proc cmdline rather than using killall or
-     * pkill -f: killall compares against comm, which Android truncates to 15
-     * characters so com.android.systemui never matches, and pkill -f would also
-     * match the shell running this very command. Exits 0 only if a process was
-     * actually killed, so "root denied" and "not found" are not reported as
-     * success.
+     * Kill SystemUI and the launcher so the LSPosed hook is applied on their
+     * next start, without a reboot. Matches exact /proc cmdlines rather than
+     * using killall or pkill -f: killall compares against comm, which Android
+     * truncates to 15 characters so these names never match, and pkill -f would
+     * also match the shell running this very command. Success is judged on
+     * SystemUI alone — the launcher kill is best-effort in the same pass, since
+     * a launcher that is not running needs no restart — so "root denied" and
+     * "not found" are still not reported as success.
      */
-    fun restartSystemUI(): Boolean =
+    fun restartHookedProcesses(): Boolean =
         RootShell.su(
             "k=0; for p in /proc/[0-9]*; do " +
-                "[ \"\$(cat \$p/cmdline 2>/dev/null)\" = com.android.systemui ] && " +
-                "{ kill -9 \${p##*/} && k=1; }; done; [ \$k = 1 ]"
+                "c=\$(cat \$p/cmdline 2>/dev/null); " +
+                "[ \"\$c\" = com.android.systemui ] && { kill -9 \${p##*/} && k=1; }; " +
+                "[ \"\$c\" = com.sec.android.app.launcher ] && kill -9 \${p##*/}; " +
+                "done; [ \$k = 1 ]"
         ).ok
 
     /**

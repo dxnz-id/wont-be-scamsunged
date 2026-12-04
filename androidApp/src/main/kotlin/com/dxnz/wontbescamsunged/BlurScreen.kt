@@ -348,11 +348,11 @@ fun BlurScreen() {
                 )
             }
 
-            // ── Restart SystemUI ───────────────────────────────────────
+            // ── Restart SystemUI + launcher ──────────────────────────────
             Tip(
-                "Kills the SystemUI process so the LSPosed hook applies " +
-                    "without a reboot. The status bar and quick settings blink " +
-                    "and come back."
+                "Kills SystemUI and the launcher (One UI Home) so the LSPosed " +
+                    "hook applies without a reboot. The status bar, quick " +
+                    "settings and home screen blink and come back."
             ) {
                 Surface(
                     onClick = {
@@ -360,10 +360,10 @@ fun BlurScreen() {
                             busy = true
                             message = null
                             val ok = withContext(Dispatchers.IO) {
-                                BlurRepo.restartSystemUI()
+                                BlurRepo.restartHookedProcesses()
                             }
                             message = if (ok) {
-                                "SystemUI restarting — status bar will blink"
+                                "Restarting SystemUI + launcher — screens blink"
                             } else {
                                 "Restart failed — root denied?"
                             }
@@ -381,14 +381,14 @@ fun BlurScreen() {
                             .padding(horizontal = 16.dp, vertical = 18.dp),
                     ) {
                         Text(
-                            text = if (busy) "Working…" else "Restart SystemUI",
+                            text = if (busy) "Working…" else "Restart SystemUI + launcher",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = when {
-                                busy -> "Killing SystemUI…"
+                                busy -> "Killing SystemUI + launcher…"
                                 !rootOk -> "Allow root in KernelSU first."
                                 else -> "Applies the LSPosed hook — no reboot needed."
                             },
