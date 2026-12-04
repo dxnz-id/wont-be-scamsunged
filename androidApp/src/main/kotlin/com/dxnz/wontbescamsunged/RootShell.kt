@@ -112,6 +112,22 @@ object BlurRepo {
     }
 
     /**
+     * Kill SystemUI so the LSPosed hook is applied on the next start, without
+     * a reboot. Matches the exact /proc cmdline rather than using killall or
+     * pkill -f: killall compares against comm, which Android truncates to 15
+     * characters so com.android.systemui never matches, and pkill -f would also
+     * match the shell running this very command. Exits 0 only if a process was
+     * actually killed, so "root denied" and "not found" are not reported as
+     * success.
+     */
+    fun restartSystemUI(): Boolean =
+        RootShell.su(
+            "k=0; for p in /proc/[0-9]*; do " +
+                "[ \"\$(cat \$p/cmdline 2>/dev/null)\" = com.android.systemui ] && " +
+                "{ kill -9 \${p##*/} && k=1; }; done; [ \$k = 1 ]"
+        ).ok
+
+    /**
      * ro.* rejects setprop, so this needs resetprop. Returns false when it is
      * unreachable — the module's system.prop still fixes it at the next boot.
      */

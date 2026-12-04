@@ -348,6 +348,57 @@ fun BlurScreen() {
                 )
             }
 
+            // ── Restart SystemUI ───────────────────────────────────────
+            Tip(
+                "Kills the SystemUI process so the LSPosed hook applies " +
+                    "without a reboot. The status bar and quick settings blink " +
+                    "and come back."
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            message = null
+                            val ok = withContext(Dispatchers.IO) {
+                                BlurRepo.restartSystemUI()
+                            }
+                            message = if (ok) {
+                                "SystemUI restarting — status bar will blink"
+                            } else {
+                                "Restart failed — root denied?"
+                            }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy && rootOk,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                    ) {
+                        Text(
+                            text = if (busy) "Working…" else "Restart SystemUI",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = when {
+                                busy -> "Killing SystemUI…"
+                                !rootOk -> "Allow root in KernelSU first."
+                                else -> "Applies the LSPosed hook — no reboot needed."
+                            },
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+            }
+
             Text(
                 text = "Requires root (KernelSU) · Controls SurfaceFlinger blur only",
                 fontSize = 12.sp,
