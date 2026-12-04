@@ -12,7 +12,8 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        // CI exports VERSION_NAME (the tag without its v, or dev.<run>).
+        versionName = System.getenv("VERSION_NAME") ?: "1.0"
     }
 
     buildTypes {

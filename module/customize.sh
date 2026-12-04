@@ -8,8 +8,8 @@
 
 APK="$MODPATH/app.apk"
 PKG=com.dxnz.wontbescamsunged
-LEGACY=/data/adb/modules/scamsunged-algo
-SELF=/data/adb/modules/wont-be-scamsunged
+LEGACY="${LEGACY:-/data/adb/modules/scamsunged-algo}"
+SELF="${SELF:-/data/adb/modules/wont-be-scamsunged}"
 
 # v1.0.4 merges the old scamsunged-algo persist module into this one. Both
 # would otherwise set debug.renderengine.blur_algorithm at boot, and which one
@@ -25,6 +25,16 @@ elif [ "$SELF" != "$MODPATH" ] && [ -f "$SELF/system.prop" ]; then
   cp "$SELF/system.prop" "$MODPATH/system.prop"
   ui_print "- Kept your existing algorithm"
 fi
+
+# The kept file may predate the switch lines — v1.0.4/v1.0.5 and the old
+# scamsunged-algo shipped the algorithm only — and every later flash copies
+# it again, so the loss would never heal on its own. Fill in only keys that
+# are absent: an explicit value (supports_background_blur=0) is the user's.
+grep -q '^ro.surface_flinger.supports_background_blur=' "$MODPATH/system.prop" 2>/dev/null \
+  || echo 'ro.surface_flinger.supports_background_blur=1' >> "$MODPATH/system.prop"
+grep -q '^ro.surface_flinger.blur_disabled_by_default=' "$MODPATH/system.prop" 2>/dev/null \
+  || echo 'ro.surface_flinger.blur_disabled_by_default=0' >> "$MODPATH/system.prop"
+
 rm -rf "$LEGACY"
 
 ui_print "- Installing Won't be Scamsunged"

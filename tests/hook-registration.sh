@@ -52,5 +52,10 @@ grep -q 'com.sec.android.app.launcher' "$HOOK" \
   || { echo "FAIL: Hook.kt does not accept the One UI Home package"; exit 1; }
 grep -q 'com.sec.android.app.camera' "$HOOK" \
   || { echo "FAIL: Hook.kt does not accept the camera package"; exit 1; }
+# The scope docs must know the camera too: LSPosed only suggests the scope
+# from arrays.xml at first enable, so the README is the only channel for
+# installs that already enabled the module.
+grep -q 'com.sec.android.app.camera' README.md \
+  || { echo "FAIL: README does not mention the camera scope"; exit 1; }
 
 echo "PASS: hook registered, scoped to SystemUI + One UI Home + camera"

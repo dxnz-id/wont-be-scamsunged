@@ -12,7 +12,9 @@ echo "Property        : $PROP"
 echo "Active now      : ${active:-<unset>}"
 echo "SurfaceFlinger  : $(pidof surfaceflinger || echo 'not running')"
 if [ -f "$MOD/system.prop" ]; then
-  echo "On next boot    : $(cut -d= -f2- "$MOD/system.prop")"
+  # Only the algorithm — the file also carries the two blur-switch lines.
+  alg=$(grep '^debug.renderengine.blur_algorithm=' "$MOD/system.prop" | cut -d= -f2-)
+  echo "On next boot    : ${alg:-stock (no algorithm line)}"
 else
   echo "On next boot    : stock (no system.prop)"
 fi

@@ -51,6 +51,12 @@ jobs:
       - name: Build APK
         shell: bash
         run: |
+          # App versionName mirrors module.prop: the tag without its v, or dev.<run>.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            export VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            export VERSION_NAME="dev.$GITHUB_RUN_NUMBER"
+          fi
           # Maven Central rate-limits the runner IP. Retry only that case, so a real
           # compile error still fails on the first attempt instead of burning three.
           for attempt in 1 2 3; do
@@ -112,6 +118,10 @@ jobs:
           # versionCode must always climb; version follows the tag when there is one.
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             sed -i "s/^version=.*/version=${GITHUB_REF_NAME#v}/" "$STAGE/module.prop"
+          else
+            # Branch builds are test ZIPs: label them instead of shipping the
+            # checked-in version, which only reflects the last tag.
+            sed -i "s/^version=.*/version=dev.$GITHUB_RUN_NUMBER/" "$STAGE/module.prop"
           fi
           sed -i "s/^versionCode=.*/versionCode=${GITHUB_RUN_NUMBER}/" "$STAGE/module.prop"
 

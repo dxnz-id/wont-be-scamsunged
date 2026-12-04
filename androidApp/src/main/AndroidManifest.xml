@@ -17,7 +17,7 @@
 
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription"
-            android:value="Enables Samsung window blur in SystemUI" />
+            android:value="Enables Samsung window blur in SystemUI, the launcher and the camera" />
         <meta-data android:name="xposedminversion" android:value="93" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
     </application>

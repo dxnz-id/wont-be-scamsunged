@@ -17,4 +17,34 @@ grep -q 'com.sec.android.app.launcher' "$ROOT" \
 grep -q 'restartHookedProcesses' "$SCREEN" \
   || { echo "FAIL: BlurScreen does not call restartHookedProcesses"; exit 1; }
 
-echo "PASS: restart targets SystemUI + launcher"
+# The greps above pass even when a quote inside the command is broken — the
+# Kotlin still compiles, CI stays green, and the button then fails on the
+# phone blaming root. Extract the real command, syntax-check it, and run it
+# against a fake /proc with kill replaced by echo (same sandbox trick as
+# write-persist.sh).
+CMD=$(awk '/fun restartHookedProcesses/{f=1} f && /RootShell\.su\(/{g=1} g{print} g && /^        \)\.ok/{exit}' "$ROOT" \
+  | sed -n 's/^[^"]*"//; s/"[^"]*$//p' \
+  | tr -d '\n' \
+  | sed 's/\\\"/"/g; s/\\\$/$/g')
+[ -n "$CMD" ] || { echo "FAIL: could not extract the restart command from $ROOT"; exit 1; }
+printf '%s' "$CMD" | sh -n \
+  || { echo "FAIL: restart command is not valid shell"; exit 1; }
+
+SANDBOX=$(mktemp -d)
+trap 'rm -rf "$SANDBOX"' EXIT
+mkdir -p "$SANDBOX/1" "$SANDBOX/2" "$SANDBOX/3"
+printf 'com.android.systemui' > "$SANDBOX/1/cmdline"
+printf 'com.sec.android.app.launcher' > "$SANDBOX/2/cmdline"
+printf 'unrelated.process' > "$SANDBOX/3/cmdline"
+RUN=$(printf '%s' "$CMD" | sed "s|/proc/|$SANDBOX/|g; s|kill -9|echo KILL|g")
+
+# SystemUI present: success. SystemUI gone (launcher alone): failure.
+sh -c "$RUN" >/dev/null \
+  || { echo "FAIL: restart does not report success while SystemUI runs"; exit 1; }
+rm "$SANDBOX/1/cmdline"
+if sh -c "$RUN" >/dev/null; then
+  echo "FAIL: restart reports success without SystemUI"
+  exit 1
+fi
+
+echo "PASS: restart targets SystemUI + launcher; command extracted and executed"
