@@ -25,6 +25,31 @@ It is a **systemless** module: no `system/` tree, so nothing is mounted over a r
 
 The KernelSU **Action** button runs `action.sh`, which only reports status (prop, active algorithm, SurfaceFlinger PID, value on next boot) and points you at the app — it never restarts SurfaceFlinger.
 
+## Hooking (required for blur on One UI)
+
+`system.prop` turns the blur switch on at boot, but Samsung's own gate for it lives inside the SystemUI process — only a hook can open it. Flash these three ZIPs in this order, each through the KernelSU manager:
+
+1. **Zygisk Next** — provides the Zygisk API that LSPosed runs on.
+2. **LSPosed** — the Xposed framework. Take it from `@LSPosedArchives`, the official CI-builds channel; be aware of its own warning: CI builds are unstable and debug builds carry telemetry.
+3. **`wont-be-scamsunged.zip`** — this module.
+
+The first two are other projects' modules and are **not** bundled in ours. If Zygisk Next misbehaves on your build, ReZygisk — the open-source Zygisk implementation — is a drop-in alternative.
+
+One-time setup: open the LSPosed manager, enable **Won't be Scamsunged**, set its scope to `com.android.systemui` and `com.sec.android.app.launcher` — the app switcher and app drawer run in the launcher, not in SystemUI — then reboot.
+
+Verify the hook loaded:
+
+```sh
+adb logcat -d | grep WontBeScamsunged
+```
+
+`loaded in com.android.systemui` and `loaded in com.sec.android.app.launcher` mean the framework picked the module up; the lines after it report which flags were forced.
+
+- No `loaded in` line at all → the framework did not load the module: re-check the three ZIPs and the scope.
+- `loaded in` present but no flag forced (only `not found` lines) → this One UI build needs an updated flag list, and blur stays off.
+
+Blur is not guaranteed on every One UI build — the hook only forces the flags Samsung's own code reads.
+
 ## Build
 
 Built by GitHub Actions only — push a tag starting with `v`. A tag produces one artifact, the signed module ZIP, attached to the release; the CI packaging step asserts the ZIP is systemless before it ships. Tags containing `-` (e.g. `v0.0-test`) build without publishing a release.
