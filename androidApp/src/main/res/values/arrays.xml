@@ -2,5 +2,7 @@
 <resources>
     <string-array name="xposed_scope">
         <item>com.android.systemui</item>
+        <!-- The app switcher (Quickstep recents) runs here, not in SystemUI. -->
+        <item>com.sec.android.app.launcher</item>
     </string-array>
 </resources>

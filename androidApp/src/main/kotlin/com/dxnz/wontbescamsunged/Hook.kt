@@ -28,6 +28,9 @@ class Hook : IXposedHookLoadPackage {
             "WINDOW_BLUR_SUPPORTED",
             "FW_WINDOW_BLUR_SUPPORTED",
             "FW_STACKED_BLUR_SUPPORTED",
+            // Third of the three CoreRune flags the One UI 9 native-blur
+            // module forces — window blur snapshot timing.
+            "FW_WINDOW_BLUR_SNAPSHOT_AFTER_PREDRAW",
         )
     }
 
@@ -35,46 +38,58 @@ class Hook : IXposedHookLoadPackage {
         // First line, before any filtering: its presence is the only proof the
         // framework loaded us at all (see the plan's Review Focus 4).
         Log.i(TAG, "loaded in ${lpparam.packageName}")
-        if (lpparam.packageName != "com.android.systemui") return
+        // The app switcher is One UI Home (Quickstep), a process of its own:
+        // CoreRune statics are per-process, so SystemUI-only scoping never
+        // reaches the flags the recents side reads.
+        val pkg = lpparam.packageName
+        if (pkg != "com.android.systemui" && pkg != "com.sec.android.app.launcher") return
 
         hookFloatingFeature(lpparam.classLoader)
         for (name in FLAG_CANDIDATES) forceCoreRuneFlag(lpparam.classLoader, name)
     }
 
     private fun hookFloatingFeature(classLoader: ClassLoader) {
-        val callback = object : XC_MethodHook() {
+        // getBoolean answers Boolean, getString answers String; setResult with
+        // the wrong type throws at the caller's site, so one callback each.
+        installGetter(classLoader, "getBoolean", featureCallback(true))
+        installGetter(classLoader, "getString", featureCallback("true"))
+    }
+
+    private fun featureCallback(result: Any): XC_MethodHook =
+        object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val key = param.args?.getOrNull(0) as? String ?: return
                 if (KEY_MATCHES.any { key.contains(it) }) {
-                    Log.i(TAG, "intercept $key -> true")
-                    param.setResult(true)
+                    Log.i(TAG, "intercept $key -> $result")
+                    param.setResult(result)
                 }
             }
         }
 
+    private fun installGetter(classLoader: ClassLoader, name: String, callback: XC_MethodHook) {
         try {
             XposedHelpers.findAndHookMethod(
-                TARGET_CLASS, classLoader, "getBoolean", String::class.java, callback)
-            Log.i(TAG, "hook installed (direct)")
+                TARGET_CLASS, classLoader, name, String::class.java, callback)
+            Log.i(TAG, "hook installed (direct): $name")
         } catch (t: Throwable) {
-            Log.w(TAG, "direct call failed, trying reflection", t)
-            hookByReflection(classLoader, callback)
+            Log.w(TAG, "direct $name failed, trying reflection", t)
+            hookByReflection(classLoader, name, callback)
         }
     }
 
     // Reflection matches by name+params only, so it survives a return-type
     // mismatch between our compile-time stub and LSPosed's runtime method.
-    private fun hookByReflection(classLoader: ClassLoader, callback: XC_MethodHook) {
+    private fun hookByReflection(classLoader: ClassLoader, name: String, callback: XC_MethodHook) {
         try {
             val m = Class.forName("de.robv.android.xposed.XposedHelpers")
                 .getMethod("findAndHookMethod",
                     String::class.java, ClassLoader::class.java,
                     String::class.java, Array<Any>::class.java)
-            m.invoke(null, TARGET_CLASS, classLoader, "getBoolean",
+            m.invoke(null, TARGET_CLASS, classLoader, name,
                 String::class.java, callback)
-            Log.i(TAG, "hook installed (reflection)")
+            Log.i(TAG, "hook installed (reflection): $name")
         } catch (t: Throwable) {
-            Log.e(TAG, "reflection failed too", t)
+            Log.e(TAG, "reflection failed too: $name", t)
             logRuntimeHookApi()
         }
     }

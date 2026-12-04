@@ -25,6 +25,18 @@ for key in 3D_SURFACE_TRANSITION_FLAG SUPPORT_CAPTURED_BLUR SUPPORT_PARTIAL_BLUR
     || { echo "FAIL: Hook.kt does not force floating feature $key"; exit 1; }
 done
 
+# CoreRune flags we rely on. Same silent-failure mode: a typo only ever shows
+# up on-device as "not found" in logcat.
+for flag in FW_WINDOW_BLUR_SUPPORTED FW_STACKED_BLUR_SUPPORTED FW_WINDOW_BLUR_SNAPSHOT_AFTER_PREDRAW; do
+  grep -q "\"$flag\"" "$HOOK" \
+    || { echo "FAIL: Hook.kt does not candidate CoreRune flag $flag"; exit 1; }
+done
+
+# String queries must be answered too, or a getString caller bypasses the
+# boolean hook and never sees the forced value.
+grep -q '"getString"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook getString"; exit 1; }
+
 grep -q 'android:name="xposedmodule"' androidApp/src/main/AndroidManifest.xml \
   || { echo "FAIL: manifest missing xposedmodule"; exit 1; }
 grep -q 'android:name="xposedscope"' androidApp/src/main/AndroidManifest.xml \
@@ -32,5 +44,9 @@ grep -q 'android:name="xposedscope"' androidApp/src/main/AndroidManifest.xml \
 
 grep -q '<item>com.android.systemui</item>' androidApp/src/main/res/values/arrays.xml \
   || { echo "FAIL: xposed_scope does not target com.android.systemui"; exit 1; }
+grep -q '<item>com.sec.android.app.launcher</item>' androidApp/src/main/res/values/arrays.xml \
+  || { echo "FAIL: xposed_scope does not target One UI Home"; exit 1; }
+grep -q 'com.sec.android.app.launcher' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not accept the One UI Home package"; exit 1; }
 
-echo "PASS: hook registered, scoped to com.android.systemui"
+echo "PASS: hook registered, scoped to SystemUI + One UI Home"
