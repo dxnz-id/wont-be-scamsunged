@@ -1,0 +1,136 @@
+package com.dxnz.wontbescamsunged
+
+import android.util.Log
+import de.robv.android.xposed.IXposedHookLoadPackage
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XC_MethodHook.MethodHookParam
+import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.lang.reflect.Field
+
+class Hook : IXposedHookLoadPackage {
+
+    private companion object {
+        const val TAG = "WontBeScamsunged"
+        const val TARGET_CLASS = "com.samsung.android.feature.SemFloatingFeature"
+        const val KEY_MATCH = "3D_SURFACE_TRANSITION_FLAG"
+        const val CORE_RUNE = "com.samsung.android.rune.CoreRune"
+        val FLAG_CANDIDATES = listOf(
+            "CROSS_WINDOW_BLUR_SUPPORTED",
+            "GPU_BLUR_SUPPORTED",
+            "WINDOW_BLUR_SUPPORTED",
+            "FW_WINDOW_BLUR_SUPPORTED",
+            "FW_STACKED_BLUR_SUPPORTED",
+        )
+    }
+
+    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam): Unit {
+        // First line, before any filtering: its presence is the only proof the
+        // framework loaded us at all (see the plan's Review Focus 4).
+        Log.i(TAG, "loaded in ${lpparam.packageName}")
+        if (lpparam.packageName != "com.android.systemui") return
+
+        hookFloatingFeature(lpparam.classLoader)
+        for (name in FLAG_CANDIDATES) forceCoreRuneFlag(lpparam.classLoader, name)
+    }
+
+    private fun hookFloatingFeature(classLoader: ClassLoader) {
+        val callback = object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val key = param.args?.getOrNull(0) as? String ?: return
+                if (key.contains(KEY_MATCH)) {
+                    Log.i(TAG, "intercept $key -> true")
+                    param.setResult(true)
+                }
+            }
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                TARGET_CLASS, classLoader, "getBoolean", String::class.java, callback)
+            Log.i(TAG, "hook installed (direct)")
+        } catch (t: Throwable) {
+            Log.w(TAG, "direct call failed, trying reflection", t)
+            hookByReflection(classLoader, callback)
+        }
+    }
+
+    // Reflection matches by name+params only, so it survives a return-type
+    // mismatch between our compile-time stub and LSPosed's runtime method.
+    private fun hookByReflection(classLoader: ClassLoader, callback: XC_MethodHook) {
+        try {
+            val m = Class.forName("de.robv.android.xposed.XposedHelpers")
+                .getMethod("findAndHookMethod",
+                    String::class.java, ClassLoader::class.java,
+                    String::class.java, Array<Any>::class.java)
+            m.invoke(null, TARGET_CLASS, classLoader, "getBoolean",
+                String::class.java, callback)
+            Log.i(TAG, "hook installed (reflection)")
+        } catch (t: Throwable) {
+            Log.e(TAG, "reflection failed too", t)
+            logRuntimeHookApi()
+        }
+    }
+
+    private fun logRuntimeHookApi() {
+        try {
+            val xh = Class.forName("de.robv.android.xposed.XposedHelpers")
+            for (m in xh.declaredMethods) {
+                if (m.name.contains("findAndHook") || m.name == "hookMethod") {
+                    Log.e(TAG, "runtime API candidate: $m")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.i(TAG, "runtime API scan failed: $t")
+        }
+    }
+
+    private fun forceCoreRuneFlag(cl: ClassLoader, name: String) {
+        val field = try {
+            // initialize = true so <clinit> runs before our write, not after —
+            // otherwise it would overwrite the value we just forced.
+            Class.forName(CORE_RUNE, true, cl).getDeclaredField(name)
+        } catch (t: Throwable) {
+            Log.i(TAG, "$name not found: $t")
+            return
+        }
+        Log.i(TAG, "found $name")
+
+        try {
+            if (field.getBoolean(null)) {
+                Log.i(TAG, "$name already true")
+                return
+            }
+            try {
+                field.isAccessible = true
+                field.setBoolean(null, true)
+            } catch (t: Throwable) {
+                Log.i(TAG, "reflective write refused for $name: $t")
+            }
+            // Read back rather than trusting that setBoolean did not throw:
+            // a static final can refuse the write silently.
+            if (!field.getBoolean(null)) forceViaUnsafe(field, name)
+            Log.i(TAG, "forced $name -> ${field.getBoolean(null)}")
+        } catch (t: Throwable) {
+            Log.e(TAG, "force $name failed", t)
+        }
+    }
+
+    // sun.misc.Unsafe is reached reflectively: it is not part of the public
+    // Android API, so importing it would not compile against android.jar.
+    private fun forceViaUnsafe(field: Field, name: String) {
+        try {
+            val u = Class.forName("sun.misc.Unsafe")
+            val uf = u.getDeclaredField("theUnsafe")
+            uf.isAccessible = true
+            val unsafe = uf.get(null)
+            val offset = u.getMethod("objectFieldOffset", Field::class.java)
+                .invoke(unsafe, field) as Long
+            u.getMethod("putBoolean", Any::class.java,
+                java.lang.Long.TYPE, java.lang.Boolean.TYPE)
+                .invoke(unsafe, null, offset, true)
+        } catch (t: Throwable) {
+            Log.e(TAG, "unsafe write failed for $name", t)
+        }
+    }
+}
