@@ -49,4 +49,8 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    // Xposed API stubs for compile time only — must NOT be packaged into
+    // classes.dex, otherwise they shadow the real API and LSPosed rejects
+    // the module.
+    compileOnly(files("$rootDir/build/stubs.jar"))
 }

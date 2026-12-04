@@ -38,6 +38,16 @@ jobs:
             sh "$t"
           done
 
+      # Xposed API stubs, compile only. They must never be packaged into
+      # classes.dex — if they are, they shadow the real API and LSPosed
+      # rejects the module. The dependency in androidApp/build.gradle.kts
+      # is compileOnly for exactly this reason.
+      - name: Compile Xposed API stubs (compile-only)
+        run: |
+          mkdir -p build/stub-classes
+          javac --release 11 -d build/stub-classes $(find stubs -name '*.java')
+          jar cf build/stubs.jar -C build/stub-classes .
+
       - name: Build APK
         shell: bash
         run: |
