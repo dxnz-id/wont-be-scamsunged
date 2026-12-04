@@ -18,6 +18,13 @@ grep -q '^package com.dxnz.wontbescamsunged$' "$HOOK" \
 grep -q 'class Hook *: *IXposedHookLoadPackage' "$HOOK" \
   || { echo "FAIL: Hook does not implement IXposedHookLoadPackage"; exit 1; }
 
+# The keys forced to true. A typo here fails silently at runtime — the hook
+# simply never matches and nothing logs an error — so each is asserted.
+for key in 3D_SURFACE_TRANSITION_FLAG SUPPORT_CAPTURED_BLUR SUPPORT_PARTIAL_BLUR; do
+  grep -q "\"$key\"" "$HOOK" \
+    || { echo "FAIL: Hook.kt does not force floating feature $key"; exit 1; }
+done
+
 grep -q 'android:name="xposedmodule"' androidApp/src/main/AndroidManifest.xml \
   || { echo "FAIL: manifest missing xposedmodule"; exit 1; }
 grep -q 'android:name="xposedscope"' androidApp/src/main/AndroidManifest.xml \

@@ -13,7 +13,14 @@ class Hook : IXposedHookLoadPackage {
     private companion object {
         const val TAG = "WontBeScamsunged"
         const val TARGET_CLASS = "com.samsung.android.feature.SemFloatingFeature"
-        const val KEY_MATCH = "3D_SURFACE_TRANSITION_FLAG"
+        // Substrings of the SemFloatingFeature keys forced to true. The last
+        // two are already TRUE on stock One UI, but nothing breaks if a ROM
+        // ships them FALSE — a silent no-op either way is worse than asking.
+        val KEY_MATCHES = listOf(
+            "3D_SURFACE_TRANSITION_FLAG",
+            "SUPPORT_CAPTURED_BLUR",
+            "SUPPORT_PARTIAL_BLUR",
+        )
         const val CORE_RUNE = "com.samsung.android.rune.CoreRune"
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
@@ -38,7 +45,7 @@ class Hook : IXposedHookLoadPackage {
         val callback = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val key = param.args?.getOrNull(0) as? String ?: return
-                if (key.contains(KEY_MATCH)) {
+                if (KEY_MATCHES.any { key.contains(it) }) {
                     Log.i(TAG, "intercept $key -> true")
                     param.setResult(true)
                 }
