@@ -68,4 +68,22 @@ grep -q 'com.sec.android.app.camera' "$HOOK" \
 grep -q 'com.sec.android.app.camera' README.md \
   || { echo "FAIL: README does not mention the camera scope"; exit 1; }
 
-echo "PASS: hook registered, scoped to SystemUI + One UI Home + camera"
+# Blackmagic Camera: the two fabricated Camera2 keys and the objects that
+# answer them. A typo in a key name fails silently — get() just returns
+# null and the color space menu stays closed.
+grep -q '<item>com.blackmagicdesign.android.blackmagiccam</item>' androidApp/src/main/res/values/arrays.xml \
+  || { echo "FAIL: xposed_scope does not target Blackmagic Camera"; exit 1; }
+grep -q 'com.blackmagicdesign.android.blackmagiccam' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not accept the Blackmagic Camera package"; exit 1; }
+grep -q 'android.request.availableColorSpaceProfiles' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not intercept the color space profiles key"; exit 1; }
+grep -q 'android.request.availableDynamicRangeProfiles' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not intercept the dynamic range profiles key"; exit 1; }
+grep -q 'ColorSpaceProfiles' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not fabricate ColorSpaceProfiles"; exit 1; }
+grep -q 'DynamicRangeProfiles' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not fabricate DynamicRangeProfiles"; exit 1; }
+grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
+  || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
+
+echo "PASS: hook registered, scoped to SystemUI + One UI Home + camera + Blackmagic Camera"

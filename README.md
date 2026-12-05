@@ -35,7 +35,7 @@ The KernelSU **Action** button runs `action.sh`, which only reports status (prop
 
 The first two are other projects' modules and are **not** bundled in ours. If Zygisk Next misbehaves on your build, ReZygisk — the open-source Zygisk implementation — is a drop-in alternative.
 
-One-time setup: open the LSPosed manager, enable **Won't be Scamsunged**, set its scope to `com.android.systemui`, `com.sec.android.app.launcher` (the app switcher and app drawer run there, not in SystemUI) and `com.sec.android.app.camera`, then reboot.
+One-time setup: open the LSPosed manager, enable **Won't be Scamsunged**, set its scope to `com.android.systemui`, `com.sec.android.app.launcher` (the app switcher and app drawer run there, not in SystemUI), `com.sec.android.app.camera` and `com.blackmagicdesign.android.blackmagiccam` (Blackmagic Camera — the hook fabricates the Camera2 color-space keys its menu is gated on), then reboot. LSPosed only suggests new scope entries when the module is first enabled: on an existing install, add Blackmagic Camera by hand and force-stop the app afterwards.
 
 Verify the hook loaded:
 
@@ -43,7 +43,7 @@ Verify the hook loaded:
 adb logcat -d | grep WontBeScamsunged
 ```
 
-`loaded in com.android.systemui`, `loaded in com.sec.android.app.launcher` and `loaded in com.sec.android.app.camera` mean the framework picked the module up; the lines after it report which flags were forced.
+`loaded in com.android.systemui`, `loaded in com.sec.android.app.launcher`, `loaded in com.sec.android.app.camera` and `loaded in com.blackmagicdesign.android.blackmagiccam` mean the framework picked the module up (the Blackmagic line appears when that app starts); the lines after it report which flags were forced.
 
 - No `loaded in` line at all → the framework did not load the module: re-check the three ZIPs and the scope.
 - `loaded in` present but no flag forced (only `not found` lines) → this One UI build needs an updated flag list, and blur stays off.

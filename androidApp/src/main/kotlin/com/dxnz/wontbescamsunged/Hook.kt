@@ -1,9 +1,16 @@
 package com.dxnz.wontbescamsunged
 
+import android.graphics.ColorSpace
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.params.ColorSpaceProfiles
+import android.hardware.camera2.params.DynamicRangeProfiles
 import android.util.Log
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XC_MethodHook.MethodHookParam
+import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.reflect.Field
@@ -28,6 +35,12 @@ class Hook : IXposedHookLoadPackage {
             "FRAMEWORK_CONFIG_AOD_ITEM" to "aodversion=7,clocktransition",
         )
         const val CORE_RUNE = "com.samsung.android.rune.CoreRune"
+        // Blackmagic Camera gates its color space menu on two Camera2 keys
+        // this HAL never reports. get() answers null for absent keys, so the
+        // hook only needs to answer these two.
+        const val BLACKMAGIC_PACKAGE = "com.blackmagicdesign.android.blackmagiccam"
+        const val COLOR_SPACE_PROFILES_KEY = "android.request.availableColorSpaceProfiles"
+        const val DYNAMIC_RANGE_PROFILES_KEY = "android.request.availableDynamicRangeProfiles"
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -47,6 +60,7 @@ class Hook : IXposedHookLoadPackage {
             "com.android.systemui",
             "com.sec.android.app.launcher",
             "com.sec.android.app.camera",
+            BLACKMAGIC_PACKAGE,
         )
     }
 
@@ -55,6 +69,13 @@ class Hook : IXposedHookLoadPackage {
         // framework loaded us at all (see the plan's Review Focus 4).
         Log.i(TAG, "loaded in ${lpparam.packageName}")
         if (lpparam.packageName !in SCOPED_PACKAGES) return
+
+        // Blackmagic only needs the camera keys; the Samsung hooks must not
+        // run in it (no SemFloatingFeature, no CoreRune there).
+        if (lpparam.packageName == BLACKMAGIC_PACKAGE) {
+            hookCameraCharacteristics()
+            return
+        }
 
         hookFloatingFeature(lpparam.classLoader)
         for (name in FLAG_CANDIDATES) forceCoreRuneFlag(lpparam.classLoader, name)
@@ -124,6 +145,83 @@ class Hook : IXposedHookLoadPackage {
         } catch (t: Throwable) {
             Log.i(TAG, "runtime API scan failed: $t")
         }
+    }
+
+    // No classLoader argument: the framework classes come from the boot
+    // class loader. get() may be declared on CameraCharacteristics or
+    // inherited from CameraMetadata depending on release, and Xposed
+    // exact-match does not walk superclasses, so every get-shaped method
+    // on both classes is hooked instead of guessing one signature.
+    private fun hookCameraCharacteristics() {
+        val callback = cameraKeyCallback()
+        var hooked = 0
+        for (cls in listOf(CameraCharacteristics::class.java, CameraMetadata::class.java)) {
+            for (m in cls.declaredMethods) {
+                if (m.name != "get" && m.name != "getOrDefault") continue
+                if (m.parameterTypes.firstOrNull()?.name?.endsWith("Key") != true) continue
+                try {
+                    XposedBridge.hookMethod(m, callback)
+                    hooked++
+                    Log.i(TAG, "hook installed: ${cls.simpleName}.${m.name}")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "hook refused: ${cls.simpleName}.${m.name}", t)
+                }
+            }
+        }
+        if (hooked == 0) {
+            Log.e(TAG, "no Camera2 get() hooked; the color space menu stays closed")
+            logRuntimeHookApi()
+        }
+    }
+
+    // Answer before the original runs: this HAL never holds the two keys,
+    // and getOrDefault would hand back its default argument instead of null.
+    private fun cameraKeyCallback(): XC_MethodHook = object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            val key = param.args?.getOrNull(0) as? CameraMetadata.Key<*> ?: return
+            val value = fabricate(key.name) ?: return
+            Log.i(TAG, "intercept ${key.name} -> $value")
+            param.setResult(value)
+        }
+    }
+
+    // null leaves the original method alone.
+    private fun fabricate(name: String): Any? = try {
+        when (name) {
+            COLOR_SPACE_PROFILES_KEY -> colorSpaceProfiles()
+            // Empty triplets are legal: the constructor fills STANDARD in,
+            // and "standard only" is the right answer — advertising HLG/HDR10
+            // makes the app set dynamic range session parameters this HAL
+            // rejects at record start (BmdCameraException).
+            DYNAMIC_RANGE_PROFILES_KEY -> DynamicRangeProfiles(LongArray(0))
+            else -> null
+        }
+    } catch (t: Throwable) {
+        Log.e(TAG, "fabricate $name failed", t)
+        null
+    }
+
+    // (ColorSpace.Named ordinal, ImageFormat, dynamic-range bitmap) triplets.
+    // The format argument the app passes is not readable from its dex, so
+    // each space is registered under both formats a camera session uses —
+    // an answer for the wrong format reads as "unsupported" and hides the
+    // menu again without any log line of ours.
+    private fun colorSpaceProfiles(): ColorSpaceProfiles {
+        val spaces = intArrayOf(
+            ColorSpace.Named.SRGB.ordinal,
+            ColorSpace.Named.BT709.ordinal,
+            ColorSpace.Named.DISPLAY_P3.ordinal,
+            ColorSpace.Named.BT2020.ordinal,
+        )
+        val formats = intArrayOf(ImageFormat.PRIVATE, ImageFormat.YUV_420_888)
+        val elements = LongArray(spaces.size * formats.size * 3)
+        var i = 0
+        for (space in spaces) for (format in formats) {
+            elements[i++] = space.toLong()
+            elements[i++] = format.toLong()
+            elements[i++] = DynamicRangeProfiles.STANDARD
+        }
+        return ColorSpaceProfiles(elements)
     }
 
     private fun forceCoreRuneFlag(cl: ClassLoader, name: String) {
