@@ -83,6 +83,12 @@ grep -q 'ColorSpaceProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate ColorSpaceProfiles"; exit 1; }
 grep -q 'DynamicRangeProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate DynamicRangeProfiles"; exit 1; }
+# The accessor instrumentation: a missing name here means the fabricated
+# objects are never asked, so the menu gate stays out of reach of the logs.
+for accessor in getSupportedColorSpaces getSupportedDynamicRangeProfiles getSupportedProfiles; do
+  grep -q "$accessor" "$HOOK" \
+    || { echo "FAIL: Hook.kt does not instrument $accessor"; exit 1; }
+done
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
 

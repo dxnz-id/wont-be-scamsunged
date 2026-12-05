@@ -74,6 +74,7 @@ class Hook : IXposedHookLoadPackage {
         // run in it (no SemFloatingFeature, no CoreRune there).
         if (lpparam.packageName == BLACKMAGIC_PACKAGE) {
             hookCameraCharacteristics()
+            hookProfileAccessors()
             return
         }
 
@@ -171,6 +172,53 @@ class Hook : IXposedHookLoadPackage {
         if (hooked == 0) {
             Log.e(TAG, "no Camera2 get() hooked; the color space menu stays closed")
             logRuntimeHookApi()
+        }
+    }
+
+    // The boundary the get() hook cannot see: what the app's own logic
+    // answers with, or asks of, the fabricated objects. Each call logs the
+    // ORIGINAL result first — an empty one for a wrong format argument is
+    // the root cause this instrumentation exists to expose — then answers
+    // with the fixed set, so a format mismatch can no longer empty the menu.
+    private fun hookProfileAccessors() {
+        val callback = object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val method = param.method as? java.lang.reflect.Method ?: return
+                val answer: Any = when (method.name) {
+                    "getSupportedColorSpaces" -> setOf(
+                        ColorSpace.Named.SRGB.ordinal,
+                        ColorSpace.Named.BT709.ordinal,
+                        ColorSpace.Named.DISPLAY_P3.ordinal,
+                        ColorSpace.Named.BT2020.ordinal,
+                    )
+                    "getSupportedDynamicRangeProfiles", "getSupportedProfiles" ->
+                        setOf(DynamicRangeProfiles.STANDARD)
+                    else -> return
+                }
+                Log.i(TAG, "accessor ${method.name}(${param.args?.joinToString()}) " +
+                    "original=${param.result ?: param.throwable ?: "null"} answering=$answer")
+                param.setResult(answer)
+            }
+        }
+        var hooked = 0
+        val names = setOf(
+            "getSupportedColorSpaces", "getSupportedDynamicRangeProfiles",
+            "getSupportedProfiles",
+        )
+        for (cls in listOf(ColorSpaceProfiles::class.java, DynamicRangeProfiles::class.java)) {
+            for (m in cls.declaredMethods) {
+                if (m.name !in names) continue
+                try {
+                    XposedBridge.hookMethod(m, callback)
+                    hooked++
+                    Log.i(TAG, "hook installed: ${cls.simpleName}.${m.name}")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "hook refused: ${cls.simpleName}.${m.name}", t)
+                }
+            }
+        }
+        if (hooked == 0) {
+            Log.e(TAG, "no profile accessor hooked; the menu keeps the app's own answer")
         }
     }
 
