@@ -18,12 +18,22 @@ grep -q '^package com.dxnz.wontbescamsunged$' "$HOOK" \
 grep -q 'class Hook *: *IXposedHookLoadPackage' "$HOOK" \
   || { echo "FAIL: Hook does not implement IXposedHookLoadPackage"; exit 1; }
 
-# The keys forced to true. A typo here fails silently at runtime — the hook
-# simply never matches and nothing logs an error — so each is asserted.
-for key in 3D_SURFACE_TRANSITION_FLAG SUPPORT_CAPTURED_BLUR SUPPORT_PARTIAL_BLUR; do
+# The keys the hook intercepts. A typo here fails silently at runtime — the
+# hook simply never matches and nothing logs an error — so each is asserted.
+for key in 3D_SURFACE_TRANSITION_FLAG SUPPORT_CAPTURED_BLUR SUPPORT_PARTIAL_BLUR \
+  LAUNCHER_CONFIG_ANIMATION_TYPE FRAMEWORK_CONFIG_AOD_ITEM; do
   grep -q "\"$key\"" "$HOOK" \
-    || { echo "FAIL: Hook.kt does not force floating feature $key"; exit 1; }
+    || { echo "FAIL: Hook.kt does not intercept floating feature $key"; exit 1; }
 done
+
+# The exact answers: a wrong case (true vs TRUE) or value silently changes
+# what every caller sees.
+grep -q '"TRUE"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not answer TRUE (the stock case)"; exit 1; }
+grep -q '"HighEnd"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not answer HighEnd for the launcher tier"; exit 1; }
+grep -q 'aodversion=7,clocktransition' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not answer aodversion=7,clocktransition for AOD_ITEM"; exit 1; }
 
 # CoreRune flags we rely on. Same silent-failure mode: a typo only ever shows
 # up on-device as "not found" in logcat.

@@ -27,7 +27,7 @@ The KernelSU **Action** button runs `action.sh`, which only reports status (prop
 
 ## Hooking (required for blur on One UI)
 
-`system.prop` turns the blur switch on at boot, but Samsung's own gate for it lives inside the SystemUI process — only a hook can open it. Flash these three ZIPs in this order, each through the KernelSU manager:
+`system.prop` turns the blur switch on at boot, but Samsung's own gate for it lives inside the SystemUI process — only a hook can open it. The same hook flips two more feature keys: the One UI Home animation tier (`HighEnd` instead of stock `LowEnd`) and the AOD clock transition (`clocktransition`). Flash these three ZIPs in this order, each through the KernelSU manager:
 
 1. **Zygisk Next** — provides the Zygisk API that LSPosed runs on.
 2. **LSPosed** — the Xposed framework. Take it from `@LSPosedArchives`, the official CI-builds channel; be aware of its own warning: CI builds are unstable and debug builds carry telemetry.

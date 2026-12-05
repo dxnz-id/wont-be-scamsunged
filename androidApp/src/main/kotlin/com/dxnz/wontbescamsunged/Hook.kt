@@ -13,13 +13,19 @@ class Hook : IXposedHookLoadPackage {
     private companion object {
         const val TAG = "WontBeScamsunged"
         const val TARGET_CLASS = "com.samsung.android.feature.SemFloatingFeature"
-        // Substrings of the SemFloatingFeature keys forced to true. The last
-        // two are already TRUE on stock One UI, but nothing breaks if a ROM
-        // ships them FALSE — a silent no-op either way is worse than asking.
-        val KEY_MATCHES = listOf(
-            "3D_SURFACE_TRANSITION_FLAG",
-            "SUPPORT_CAPTURED_BLUR",
-            "SUPPORT_PARTIAL_BLUR",
+        // Substrings of the intercepted SemFloatingFeature keys -> the exact
+        // value getString answers, stock-shaped because callers compare
+        // strings (floating_feature.xml writes TRUE, never true). getBoolean
+        // answers true only for TRUE-valued entries; config strings (a tier
+        // name, an AOD list) must fall through to the original method.
+        // shortcut: AOD_ITEM pins aodversion=7 — switch this entry to append
+        // if a One UI update ships aodversion=8.
+        val KEY_OVERRIDES = mapOf(
+            "3D_SURFACE_TRANSITION_FLAG" to "TRUE",
+            "SUPPORT_CAPTURED_BLUR" to "TRUE",
+            "SUPPORT_PARTIAL_BLUR" to "TRUE",
+            "LAUNCHER_CONFIG_ANIMATION_TYPE" to "HighEnd",
+            "FRAMEWORK_CONFIG_AOD_ITEM" to "aodversion=7,clocktransition",
         )
         const val CORE_RUNE = "com.samsung.android.rune.CoreRune"
         val FLAG_CANDIDATES = listOf(
@@ -57,18 +63,25 @@ class Hook : IXposedHookLoadPackage {
     private fun hookFloatingFeature(classLoader: ClassLoader) {
         // getBoolean answers Boolean, getString answers String; setResult with
         // the wrong type throws at the caller's site, so one callback each.
-        installGetter(classLoader, "getBoolean", featureCallback(true))
-        installGetter(classLoader, "getString", featureCallback("true"))
+        installGetter(classLoader, "getBoolean", featureCallback { key ->
+            // Only TRUE-valued entries are the boolean flags; answering a
+            // config string here would diverge from what stock parses.
+            if (stringOverride(key) == "TRUE") true else null
+        })
+        installGetter(classLoader, "getString", featureCallback { key -> stringOverride(key) })
     }
 
-    private fun featureCallback(result: Any): XC_MethodHook =
+    private fun stringOverride(key: String): String? =
+        KEY_OVERRIDES.entries.firstOrNull { key.contains(it.key) }?.value
+
+    // resolve returns the value to answer, or null to leave the caller alone.
+    private fun featureCallback(resolve: (String) -> Any?): XC_MethodHook =
         object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val key = param.args?.getOrNull(0) as? String ?: return
-                if (KEY_MATCHES.any { key.contains(it) }) {
-                    Log.i(TAG, "intercept $key -> $result")
-                    param.setResult(result)
-                }
+                val result = resolve(key) ?: return
+                Log.i(TAG, "intercept $key -> $result")
+                param.setResult(result)
             }
         }
 
