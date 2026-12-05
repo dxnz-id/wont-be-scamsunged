@@ -251,11 +251,13 @@ class Hook : IXposedHookLoadPackage {
 
     // getName() lives on the hidden CameraMetadata.Key base, so it is
     // invoked reflectively instead of typed against the SDK stubs.
-    private fun keyName(param: XC_MethodHook.MethodHookParam): String? = try {
-        val key = param.args?.getOrNull(0) ?: return null
-        key.javaClass.getMethod("getName").invoke(key) as? String
-    } catch (t: Throwable) {
-        null
+    private fun keyName(param: XC_MethodHook.MethodHookParam): String? {
+        return try {
+            val key = param.args?.getOrNull(0) ?: return null
+            key.javaClass.getMethod("getName").invoke(key) as? String
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     // null leaves the original method alone.
