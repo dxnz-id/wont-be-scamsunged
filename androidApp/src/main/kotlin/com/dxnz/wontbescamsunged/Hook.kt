@@ -248,9 +248,13 @@ class Hook : IXposedHookLoadPackage {
     // lambda would otherwise return an empty list.
     private fun hookColorSpaceMenu(classLoader: ClassLoader) {
         try {
-            val profile = XposedHelpers.findClass(MENU_PROFILE_CLASS, classLoader)
+            // initialize = true so the enum's <clinit> has run before the
+            // read — the constants do not exist until it has.
+            val profile = Class.forName(MENU_PROFILE_CLASS, true, classLoader)
             val spaces = MENU_PROFILE_FIELDS.map { name ->
-                XposedHelpers.getStaticObjectField(profile, name)
+                val field = profile.getDeclaredField(name)
+                field.isAccessible = true
+                field.get(null)
             }
             XposedHelpers.findAndHookMethod(
                 MENU_LAMBDA_CLASS, classLoader, "invokeSuspend", Any::class.java,
