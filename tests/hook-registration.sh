@@ -104,6 +104,17 @@ for accessor in getSupportedColorSpaces getSupportedDynamicRangeProfiles getSupp
   grep -q "$accessor" "$HOOK" \
     || { echo "FAIL: Hook.kt does not instrument $accessor"; exit 1; }
 done
+# The menu list itself: the lambda that builds it, its entry point, and the
+# enum fields the replacement is made of. A typo fails silently — the hook
+# never matches and the menu keeps the cache's lone Rec.709 entry.
+grep -q 'availableColorSpaces' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not target the availableColorSpaces lambda"; exit 1; }
+grep -q '"invokeSuspend"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook invokeSuspend"; exit 1; }
+grep -q 'utils.entity.ColorSpaceProfile' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not resolve the ColorSpaceProfile enum"; exit 1; }
+grep -q 'MENU_PROFILE_FIELDS = listOf("x", "y")' "$HOOK" \
+  || { echo "FAIL: menu list must be ColorSpaceProfile x (sRGB) + y (P3 D65)"; exit 1; }
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
 

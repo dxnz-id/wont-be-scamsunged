@@ -45,6 +45,20 @@ class Hook : IXposedHookLoadPackage {
         const val DYNAMIC_RANGE_PROFILES_KEY = "android.request.availableDynamicRangeProfiles"
         const val CAPABILITIES_KEY = "android.request.availableCapabilities"
         const val COLOR_SPACE_PROFILES_CAPABILITY: Byte = 20
+        // The menu gate above only opens the dialog; its entries come from
+        // this lambda, which builds them from manager/a->l/n over the app's
+        // own Room cache — that cache stores REC709 and nothing else, no
+        // matter what the characteristics report. l/n are also read by the
+        // session setup (core/a), so the lambda's returned ArrayList — the
+        // menu's only input — is the one safe place to replace.
+        const val MENU_LAMBDA_CLASS =
+            "com.blackmagicdesign.android.settings.model.SettingsModel\$availableColorSpaces\$1"
+        const val MENU_PROFILE_CLASS =
+            "com.blackmagicdesign.android.utils.entity.ColorSpaceProfile"
+        // Enum statics: x = sRGB, y = P3 D65 (Display P3). Obfuscated field
+        // names, but fixed for this app build; valueOf would pin the enum
+        // display names instead ("sRGB", "P3 D65").
+        val MENU_PROFILE_FIELDS = listOf("x", "y")
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -79,6 +93,7 @@ class Hook : IXposedHookLoadPackage {
         if (lpparam.packageName == BLACKMAGIC_PACKAGE) {
             hookCameraCharacteristics()
             hookProfileAccessors()
+            hookColorSpaceMenu(lpparam.classLoader)
             return
         }
 
@@ -223,6 +238,35 @@ class Hook : IXposedHookLoadPackage {
         }
         if (hooked == 0) {
             Log.e(TAG, "no profile accessor hooked; the menu keeps the app's own answer")
+        }
+    }
+
+    // The accessor answers never reach the menu: replace the lambda's own
+    // answer wholesale. The downstream filter (encoder profile levels, codec
+    // mime) is device-static and passes both spaces, but it runs on the
+    // cache's list — skipping it here also covers a cache miss, where the
+    // lambda would otherwise return an empty list.
+    private fun hookColorSpaceMenu(classLoader: ClassLoader) {
+        try {
+            val profile = XposedHelpers.findClass(MENU_PROFILE_CLASS, classLoader)
+            val spaces = MENU_PROFILE_FIELDS.map { name ->
+                XposedHelpers.getStaticObjectField(profile, name)
+            }
+            XposedHelpers.findAndHookMethod(
+                MENU_LAMBDA_CLASS, classLoader, "invokeSuspend", Any::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val original = param.result as? List<*> ?: return
+                        Log.i(TAG, "menu color spaces $original -> $spaces")
+                        // Same ArrayList shape the lambda itself builds: the
+                        // caller may iterate or cast, and a Kotlin list
+                        // implementation it does not expect CCEs at the menu.
+                        param.setResult(ArrayList(spaces))
+                    }
+                })
+            Log.i(TAG, "hook installed: availableColorSpaces -> $spaces")
+        } catch (t: Throwable) {
+            Log.e(TAG, "menu hook failed", t)
         }
     }
 
