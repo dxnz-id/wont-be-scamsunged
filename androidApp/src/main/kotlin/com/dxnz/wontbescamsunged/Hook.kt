@@ -178,9 +178,16 @@ class Hook : IXposedHookLoadPackage {
     // and getOrDefault would hand back its default argument instead of null.
     private fun cameraKeyCallback(): XC_MethodHook = object : XC_MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
-            val key = param.args?.getOrNull(0) as? CameraMetadata.Key<*> ?: return
-            val value = fabricate(key.name) ?: return
-            Log.i(TAG, "intercept ${key.name} -> $value")
+            val key = param.args?.getOrNull(0) ?: return
+            // getName() lives on the hidden CameraMetadata.Key base, so it is
+            // invoked reflectively instead of typed against the SDK stubs.
+            val name = try {
+                key.javaClass.getMethod("getName").invoke(key) as? String
+            } catch (t: Throwable) {
+                return
+            } ?: return
+            val value = fabricate(name) ?: return
+            Log.i(TAG, "intercept $name -> $value")
             param.setResult(value)
         }
     }
