@@ -83,6 +83,14 @@ grep -q 'ColorSpaceProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate ColorSpaceProfiles"; exit 1; }
 grep -q 'DynamicRangeProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate DynamicRangeProfiles"; exit 1; }
+# Android 16's converter accepts only SRGB(0)/DISPLAY_P3(7)/BT2020_HLG(16);
+# any other id (a Named ordinal, BT709=4) fails every session black.
+grep -q 'longArrayOf(0L, 7L)' "$HOOK" \
+  || { echo "FAIL: Hook.kt must advertise only convertible profile ids"; exit 1; }
+if grep -q 'Named\.[A-Z_0-9]*\.ordinal' "$HOOK"; then
+  echo "FAIL: Hook.kt packs ColorSpace.Named ordinals instead of profiles-map ids"
+  exit 1
+fi
 # The accessor instrumentation: a missing name here means the fabricated
 # objects are never asked, so the menu gate stays out of reach of the logs.
 for accessor in getSupportedColorSpaces getSupportedDynamicRangeProfiles getSupportedProfiles; do

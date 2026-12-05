@@ -184,12 +184,12 @@ class Hook : IXposedHookLoadPackage {
         val callback = object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val method = param.method as? java.lang.reflect.Method ?: return
+                // Set<Named>, not ordinals: the signature is Set<Named>, and a
+                // Set<Int> answer CCEs every caller back into the default menu.
                 val answer: Any = when (method.name) {
                     "getSupportedColorSpaces" -> setOf(
-                        ColorSpace.Named.SRGB.ordinal,
-                        ColorSpace.Named.BT709.ordinal,
-                        ColorSpace.Named.DISPLAY_P3.ordinal,
-                        ColorSpace.Named.BT2020.ordinal,
+                        ColorSpace.Named.SRGB,
+                        ColorSpace.Named.DISPLAY_P3,
                     )
                     "getSupportedDynamicRangeProfiles", "getSupportedProfiles" ->
                         setOf(DynamicRangeProfiles.STANDARD)
@@ -256,23 +256,21 @@ class Hook : IXposedHookLoadPackage {
         null
     }
 
-    // (ColorSpace.Named ordinal, ImageFormat, dynamic-range bitmap) triplets.
-    // The format argument the app passes is not readable from its dex, so
-    // each space is registered under both formats a camera session uses —
-    // an answer for the wrong format reads as "unsupported" and hides the
-    // menu again without any log line of ours.
+    // (profiles-map id, ImageFormat, dynamic-range bitmap) triplets. Android 16
+    // pruned the map to UNSPECIFIED=-1, SRGB=0, DISPLAY_P3=7, BT2020_HLG=16 and
+    // cameraserver converts only those three — any other id fails the session
+    // with "Unsupported color space" and a black preview (BT709/4 did exactly
+    // that). These two ids also equal ColorSpace.Named's ordinals, so both
+    // numberings land on a convertible id. Each space is registered under both
+    // session formats: a wrong format argument reads as "unsupported" and
+    // hides the menu again without any log line of ours.
     private fun colorSpaceProfiles(): ColorSpaceProfiles {
-        val spaces = intArrayOf(
-            ColorSpace.Named.SRGB.ordinal,
-            ColorSpace.Named.BT709.ordinal,
-            ColorSpace.Named.DISPLAY_P3.ordinal,
-            ColorSpace.Named.BT2020.ordinal,
-        )
+        val spaces = longArrayOf(0L, 7L) // MAP_SRGB, MAP_DISPLAY_P3
         val formats = intArrayOf(ImageFormat.PRIVATE, ImageFormat.YUV_420_888)
         val elements = LongArray(spaces.size * formats.size * 3)
         var i = 0
         for (space in spaces) for (format in formats) {
-            elements[i++] = space.toLong()
+            elements[i++] = space
             elements[i++] = format.toLong()
             elements[i++] = DynamicRangeProfiles.STANDARD
         }
