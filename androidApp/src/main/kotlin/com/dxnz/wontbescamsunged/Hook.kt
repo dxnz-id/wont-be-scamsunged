@@ -35,12 +35,16 @@ class Hook : IXposedHookLoadPackage {
             "FRAMEWORK_CONFIG_AOD_ITEM" to "aodversion=7,clocktransition",
         )
         const val CORE_RUNE = "com.samsung.android.rune.CoreRune"
-        // Blackmagic Camera gates its color space menu on two Camera2 keys
-        // this HAL never reports. get() answers null for absent keys, so the
-        // hook only needs to answer these two.
+        // Blackmagic Camera gates its color space menu on Camera2 keys this
+        // HAL never reports (the two profile maps) and on the COLOR_SPACE_PROFILES
+        // capability bit. The maps get fabricated; the capability is appended
+        // to the HAL's own list. Server-side validation reads the real
+        // metadata, so both stay app-scoped.
         const val BLACKMAGIC_PACKAGE = "com.blackmagicdesign.android.blackmagiccam"
         const val COLOR_SPACE_PROFILES_KEY = "android.request.availableColorSpaceProfiles"
         const val DYNAMIC_RANGE_PROFILES_KEY = "android.request.availableDynamicRangeProfiles"
+        const val CAPABILITIES_KEY = "android.request.availableCapabilities"
+        const val COLOR_SPACE_PROFILES_CAPABILITY: Byte = 20
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -226,18 +230,32 @@ class Hook : IXposedHookLoadPackage {
     // and getOrDefault would hand back its default argument instead of null.
     private fun cameraKeyCallback(): XC_MethodHook = object : XC_MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
-            val key = param.args?.getOrNull(0) ?: return
-            // getName() lives on the hidden CameraMetadata.Key base, so it is
-            // invoked reflectively instead of typed against the SDK stubs.
-            val name = try {
-                key.javaClass.getMethod("getName").invoke(key) as? String
-            } catch (t: Throwable) {
-                return
-            } ?: return
+            val name = keyName(param) ?: return
             val value = fabricate(name) ?: return
             Log.i(TAG, "intercept $name -> $value")
             param.setResult(value)
         }
+
+        // Capabilities answer after the original: the value is the HAL's own
+        // list plus COLOR_SPACE_PROFILES, not a replacement for it.
+        override fun afterHookedMethod(param: MethodHookParam) {
+            if (keyName(param) != CAPABILITIES_KEY) return
+            val original = param.result as? ByteArray ?: return
+            if (original.contains(COLOR_SPACE_PROFILES_CAPABILITY)) return
+            val answer = original + COLOR_SPACE_PROFILES_CAPABILITY
+            Log.i(TAG, "intercept $CAPABILITIES_KEY -> appended " +
+                "COLOR_SPACE_PROFILES (now ${answer.size} entries)")
+            param.setResult(answer)
+        }
+    }
+
+    // getName() lives on the hidden CameraMetadata.Key base, so it is
+    // invoked reflectively instead of typed against the SDK stubs.
+    private fun keyName(param: XC_MethodHook.MethodHookParam): String? = try {
+        val key = param.args?.getOrNull(0) ?: return null
+        key.javaClass.getMethod("getName").invoke(key) as? String
+    } catch (t: Throwable) {
+        null
     }
 
     // null leaves the original method alone.

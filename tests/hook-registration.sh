@@ -83,6 +83,13 @@ grep -q 'ColorSpaceProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate ColorSpaceProfiles"; exit 1; }
 grep -q 'DynamicRangeProfiles' "$HOOK" \
   || { echo "FAIL: Hook.kt does not fabricate DynamicRangeProfiles"; exit 1; }
+# The menu gate: without COLOR_SPACE_PROFILES(20) in availableCapabilities
+# the app keeps offering only its default Rec.709 entry, whatever the
+# profile maps say.
+grep -q 'android.request.availableCapabilities' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not touch availableCapabilities"; exit 1; }
+grep -q 'COLOR_SPACE_PROFILES_CAPABILITY: Byte = 20' "$HOOK" \
+  || { echo "FAIL: COLOR_SPACE_PROFILES capability id must be 20"; exit 1; }
 # Android 16's converter accepts only SRGB(0)/DISPLAY_P3(7)/BT2020_HLG(16);
 # any other id (a Named ordinal, BT709=4) fails every session black.
 grep -q 'longArrayOf(0L, 7L)' "$HOOK" \
