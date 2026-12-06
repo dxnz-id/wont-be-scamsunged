@@ -50,6 +50,23 @@ adb logcat -d | grep WontBeScamsunged
 
 Blur is not guaranteed on every One UI build — the hook only forces the flags Samsung's own code reads.
 
+### What the hook does
+
+| Hook | Effect |
+| --- | --- |
+| SystemUI floating-feature keys and `CoreRune` blur flags | Forces the blur gate on (`TRUE`). |
+| One UI Home animation tier and AOD item | Sets the launcher tier to `HighEnd` and enables `clocktransition`. |
+| Blackmagic Camera color-space menu | Exposes the sRGB and P3 D65 entries by supplying the Camera2 profile and capability keys the menu is gated on. |
+| Record output interposition (`setSessionParameters`) | For sRGB / P3 D65 picks, swaps the recording output for a module-owned surface, converts BT.709 frames on a GL thread, and forwards them with their original timestamps. Rec.709 stays on the direct path. |
+
+### Record behavior
+
+- Selecting Rec.709 leaves recording untouched; selecting sRGB or P3 D65 converts the recorded pixels through the module's GL path.
+- The `colr` tag stays `bt709` on every clip — it is a gamma/primaries label, not proof that pixels were converted. Check the frames, not the tag.
+- If the recording output cannot be identified or swapped, the hook logs `interpose skip: <reason>` and falls back to the untouched Rec.709 path, so a failed interposition never produces a black or broken clip.
+- Known watch item: the preview may show a color shift when sRGB / P3 D65 is selected; recording is the path this conversion targets.
+- Look for `interpose pick=`, `interpose skip:` and `session output:` in the `WontBeScamsunged` logcat lines when checking a session.
+
 ## Build
 
 Built by GitHub Actions only — push a tag starting with `v`. A tag produces one artifact, the signed module ZIP, attached to the release; the CI packaging step asserts the ZIP is systemless before it ships. Tags containing `-` (e.g. `v0.0-test`) build without publishing a release.
