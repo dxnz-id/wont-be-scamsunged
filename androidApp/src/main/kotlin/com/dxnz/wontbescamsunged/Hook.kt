@@ -2,6 +2,7 @@ package com.dxnz.wontbescamsunged
 
 import android.graphics.ColorSpace
 import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -10,6 +11,7 @@ import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.util.Log
+import android.util.Size
 import android.view.Surface
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -572,7 +574,9 @@ class Hook : IXposedHookLoadPackage {
             val wrapped = wrapStateCallback(original, list, originalSurface, swapSession)
             // public SessionConfiguration API (design §2): wrap mStateCallback.
             // shortcut: "setStateCallback" pinned to Blackmagic 3.5.1.0044 framework.
-            sc.setStateCallback(wrapped)
+            // hidden on the compile classpath (public android.jar) → reflection.
+            sc.javaClass.getMethod("setStateCallback", CameraCaptureSession.StateCallback::class.java)
+                .invoke(sc, wrapped)
             param.args?.let { it[1] = wrapped }
         } catch (t: Throwable) {
             // any throw: restore original output surface so direct path runs.
@@ -634,7 +638,9 @@ class Hook : IXposedHookLoadPackage {
         // release on every failure path; construct a session if none exists
         // (release still drops our EGL producer; dummy when no output known).
         val target = session ?: run {
-            val out = output ?: restoreSurface ?: Surface()
+            // no no-arg Surface constructor; Surface(SurfaceTexture) accepts null
+            // → detached dummy target (only passed to RecordInterpose.release).
+            val out = output ?: restoreSurface ?: Surface(null as SurfaceTexture?)
             RecordInterpose.Session(source ?: out, out)
         }
         try {
@@ -670,11 +676,14 @@ class Hook : IXposedHookLoadPackage {
         val singles = ArrayList<RecordCandidate>()
         for (o in outputs) {
             // shortcut: "getConfiguredSize" pinned to Blackmagic 3.5.1.0044 framework.
-            val size = try { o.configuredSize } catch (t: Throwable) { null }
+            // hidden on the compile classpath (public android.jar) → reflection;
+            // android.util.Size is public so width/height reads compile.
+            val size = try { o.javaClass.getMethod("getConfiguredSize").invoke(o) as? Size } catch (t: Throwable) { null }
             val w = size?.width ?: 0
             val h = size?.height ?: 0
             // shortcut: "getSurfaceType" pinned to Blackmagic 3.5.1.0044 framework.
-            val type = try { o.surfaceType } catch (t: Throwable) { -1 }
+            // hidden on the compile classpath (public android.jar) → reflection.
+            val type = try { o.javaClass.getMethod("getSurfaceType").invoke(o) as? Int ?: -1 } catch (t: Throwable) { -1 }
             // shortcut: "mSurfaces" ArrayList field pinned to Blackmagic 3.5.1.0044.
             val list = readFieldOrNull(o, "mSurfaces") as? MutableList<Surface>
             // probe every output in every session, forever (design §2.4).
@@ -694,7 +703,12 @@ class Hook : IXposedHookLoadPackage {
 
         // layer 1: SURFACE_TYPE_MEDIA_CODEC + exactly one match → use.
         // shortcut: SURFACE_TYPE_MEDIA_CODEC pinned to Blackmagic 3.5.1.0044 framework.
-        val mediaCodec = singles.filter { it.surfaceType == OutputConfiguration.SURFACE_TYPE_MEDIA_CODEC }
+        // hidden constant on the compile classpath (public android.jar) → reflection;
+        // read failure → null → no match → existing skip path below.
+        val mediaCodecType = try {
+            OutputConfiguration::class.java.getField("SURFACE_TYPE_MEDIA_CODEC").getInt(null)
+        } catch (t: Throwable) { null }
+        val mediaCodec = singles.filter { it.surfaceType == mediaCodecType }
         if (mediaCodec.size == 1) return mediaCodec[0] to null
         if (mediaCodec.size >= 2) return null to "ambiguous"   // ≥2 candidates → skip + log
 
