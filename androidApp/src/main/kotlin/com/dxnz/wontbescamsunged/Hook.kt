@@ -566,8 +566,8 @@ class Hook : IXposedHookLoadPackage {
         var session: RecordInterpose.Session? = null
         try {
             // size our source to the displaced output (match configured WxH);
-            // `Surface.setDefaultBufferSize` is hidden framework API → reflection.
-            setDefaultBufferSize(src, candidate.width, candidate.height)
+            // sizing lives in RecordInterpose on the SurfaceTexture — Surface has no such method (proven on device).
+            RecordInterpose.setSourceSize(candidate.width, candidate.height)
             // in-place swap (recorded original restored on every failure).
             list[0] = src
             // output = the original app/encoder surface displaced.
@@ -727,16 +727,6 @@ class Hook : IXposedHookLoadPackage {
             return null to "ambiguous"
         }
         return null to "no media codec output"
-    }
-
-    // `Surface.setDefaultBufferSize(int,int)` is hidden framework API;
-    // android.jar compile can't see it, but LSPosed runtime can. Calling it
-    // reflectively keeps CI (real android.jar) green; any failure → caller's
-    // failure contract. shortcut: pinned framework method name.
-    private fun setDefaultBufferSize(surface: Surface, width: Int, height: Int) {
-        val m = surface.javaClass.getMethod(
-            "setDefaultBufferSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        m.invoke(surface, width, height)
     }
 
     private fun readFieldOrNull(target: Any?, name: String): Any? =

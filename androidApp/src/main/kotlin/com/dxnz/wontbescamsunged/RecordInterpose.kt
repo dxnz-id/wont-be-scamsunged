@@ -88,6 +88,17 @@ object RecordInterpose {
         return surface ?: throw IllegalStateException("gl not ready")
     }
 
+    // Size our source buffers to the displaced output's configured WxH.
+    // SurfaceTexture.setDefaultBufferSize is the real API (Surface has none).
+    fun setSourceSize(width: Int, height: Int) {
+        val ok = runOnGl {
+            val st = surfaceTexture ?: throw IllegalStateException("gl not ready")
+            st.setDefaultBufferSize(width, height)
+            true
+        }
+        if (ok != true) throw IllegalStateException("gl not ready")
+    }
+
     // One line per output per session, forever (design probe): if the
     // layered identification keys die on a device, this is the escalation
     // evidence. getType() is hidden API and may not exist on all ROMs.
