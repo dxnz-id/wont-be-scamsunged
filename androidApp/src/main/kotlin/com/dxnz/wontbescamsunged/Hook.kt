@@ -420,7 +420,7 @@ class Hook : IXposedHookLoadPackage {
                     pendingPick = try {
                         val settings = readField(param.thisObject, SETTINGS_INSTANCE_FIELD)
                         val holder = readField(settings, PICK_FLOW_FIELD)
-                        val flow = readField(holder, FLOW_VALUE_FIELD)
+                        val flow = readField(holder, FLOW_VALUE_FIELD)!!
                         flow.javaClass.getMethod("getValue").invoke(flow)
                     } catch (t: Throwable) {
                         Log.e(TAG, "pick capture failed", t)
