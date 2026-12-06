@@ -2,12 +2,15 @@ package com.dxnz.wontbescamsunged
 
 import android.graphics.ColorSpace
 import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.ColorSpaceProfiles
 import android.hardware.camera2.params.DynamicRangeProfiles
+import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.util.Log
+import android.view.Surface
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XC_MethodHook.MethodHookParam
@@ -388,10 +391,14 @@ class Hook : IXposedHookLoadPackage {
     // The app's own session path never carries the menu pick (its profile
     // argument is a ColorSpaceTag when: Rec.709 / BT.2020-HLG only), which
     // is why createStream always logged colorSpace -1. So the pick is read
-    // from settings/f->q at n2 (session start, before createCaptureSession)
-    // and applied to the SessionConfiguration right before the framework
-    // sees it. Rec.709 stays unset: the serverside converter rejects
-    // Named.BT709 and fails the session (see colorSpaceProfiles comment).
+    // from settings/f->q at n2 (session start, before the session call) and
+    // the interpose decision is taken per session. Approach A
+    // (SessionConfiguration colorSpace write, which the serverside
+    // converter proved not to convert pixels — and rejects BT709) is gone;
+    // instead the record output surface is swapped for RecordInterpose's
+    // own source surface which re-blits converted pixels onto the original
+    // encoder surface. Rec.709/null/unknown picks stay on the direct path,
+    // identical to today; every failure degrades to Rec.709 direct.
     private fun hookSessionColorSpace(classLoader: ClassLoader) {
         val profile = try {
             // initialize = true so the enum <clinit> has run (see menu hook).
@@ -445,38 +452,284 @@ class Hook : IXposedHookLoadPackage {
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
-                SESSION_CAPTURE_CLASS, null, "createCaptureSession",
-                SessionConfiguration::class.java,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val sc = param.args?.getOrNull(0) as? SessionConfiguration ?: return
-                        val pick = pendingPick
-                        try {
-                            // Clear first: a reused config must not keep a
-                            // previous pick once the pick is Rec.709 again.
-                            sc.clearColorSpace()
-                            when (pick) {
-                                srgb -> sc.setColorSpace(ColorSpace.Named.SRGB)
-                                p3 -> sc.setColorSpace(ColorSpace.Named.DISPLAY_P3)
-                            }
-                            val applied = when (pick) {
-                                srgb -> "SRGB pick=sRGB"
-                                p3 -> "DISPLAY_P3 pick=P3 D65"
-                                rec709 -> "unset pick=Rec.709"
-                                null -> "unset pick=none"
-                                else -> "unset pick=$pick"
-                            }
-                            Log.i(TAG, "applyColorSpace $applied")
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "applyColorSpace failed", t)
-                        }
-                    }
-                })
-            Log.i(TAG, "hook installed: session $SESSION_CAPTURE_CLASS.createCaptureSession")
+            // Plain reflection: the compile-time Xposed stub exposes no
+            // findClass (see hookByReflection); hookMethod matches by name
+            // only, so the exact signature is not needed.
+            // shortcut: "setSessionParameters" is pinned to this device
+            // framework (CameraDeviceImpl, Blackmagic 3.5.1.0044 stack) —
+            // args[0] is SessionConfiguration, args[1] the mStateCallback;
+            // hook moved from "createCaptureSession" to "setSessionParameters".
+            val cameraDevice = Class.forName(SESSION_CAPTURE_CLASS, false, classLoader)
+            val interpose = object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) = interposeAfterSessionParameters(param, rec709, srgb, p3)
+            }
+            var hooked = 0
+            for (m in cameraDevice.declaredMethods) {
+                // shortcut: pinned framework method name (see above).
+                if (m.name != "setSessionParameters") continue
+                XposedBridge.hookMethod(m, interpose)
+                hooked++
+            }
+            if (hooked == 0) {
+                Log.e(TAG, "no setSessionParameters; the record path is never interposed")
+            } else {
+                Log.i(TAG, "hook installed: session $SESSION_CAPTURE_CLASS.setSessionParameters ($hooked)")
+            }
         } catch (t: Throwable) {
-            Log.e(TAG, "session color space hook failed", t)
+            Log.e(TAG, "session interpose hook failed", t)
         }
+    }
+
+    // After setSessionParameters (the app has handed the framework a fully
+    // built SessionConfiguration): swap the media-recorder output surface
+    // for RecordInterpose's own source surface so the module re-blits
+    // converted pixels onto the original encoder surface. Everything here
+    // is best-effort: any doubt → log `interpose skip: <reason>`, restore
+    // the original surface, and the session runs untouched = Rec.709 direct.
+    // Failure contract (hard): release + RecordInterpose.disabled = true +
+    // `interpose skip: <reason>`; never a black/broken recording.
+    // `interpose pick=<nama> size=<WxH>`, `interpose skip:`, `session output:`,
+    // `uMode=0` identity are the log surface; guard log `blocked auto Rec.709 write` unchanged.
+    private fun interposeAfterSessionParameters(
+        param: MethodHookParam,
+        rec709: Any,
+        srgb: Any,
+        p3: Any,
+    ) {
+        // sticky kill switch FIRST: once set, always the direct path.
+        if (RecordInterpose.disabled) return
+        val sc = param.args?.getOrNull(0) as? SessionConfiguration ?: return
+        // capturedPick ?: return — no pick, no interposition.
+        val pick = pendingPick ?: return
+        // pick == "Rec.709" → no interposition, direct path (guard ordering
+        // with the `blocked auto Rec.709 write` selection guard untouched).
+        if (isPick(pick, rec709, "Rec.709")) return
+        // uMode for the shader: 1 = sRGB, 2 = P3 (set before creating the
+        // session); 0 identity unused here (Task 6). Unknown pick → direct.
+        val mode = when {
+            isPick(pick, srgb, "sRGB") -> 1
+            isPick(pick, p3, "P3 D65") -> 2
+            else -> return
+        }
+        // Synchronous framework throw (original `param.throwable`): revert +
+        // sticky disable + release + log; original throwable propagates to app.
+        if (param.throwable != null) {
+            disableAndRelease("synchronous framework failure: ${param.throwable}")
+            return
+        }
+
+        // original mStateCallback (arg1); async onConfigureFailed is wrapped.
+        // shortcut: "mStateCallback" field pinned to Blackmagic 3.5.1.0044.
+        val original = param.args?.getOrNull(1) as? CameraCaptureSession.StateCallback
+            ?: readFieldOrNull(sc, "mStateCallback") as? CameraCaptureSession.StateCallback
+            ?: return
+
+        // layered identification (design §failure contract):
+        //   1. mOutputConfigurations → mSurfaces of each OutputConfiguration
+        //   2. media-recorder-sized surface (match configured WxH) → candidate
+        //   3. no match → `interpose skip: <reason>`, direct path (no disable)
+        val selection = try {
+            findRecordSurface(sc)
+        } catch (t: Throwable) {
+            // any throw on the identification path → degrade to Rec.709 direct.
+            disableAndRelease("identification failed: $t")
+            return
+        }
+        val candidate = selection.first
+        if (candidate == null) {
+            logSkip(selection.second ?: "no media codec output")
+            return
+        }
+
+        val list = candidate.list
+        val originalSurface = candidate.original
+        // uMode set from the pick before creating the session.
+        RecordInterpose.mode = mode
+        // module-owned source surface replaces the app's record surface;
+        // `gl not ready` → release + disable + restore + `interpose skip`.
+        val src = try {
+            RecordInterpose.createSource()
+        } catch (t: Throwable) {
+            disableAndRelease(
+                "gl not ready",
+                restoreList = list, restoreSurface = originalSurface, output = originalSurface,
+            )
+            return
+        }
+        var session: RecordInterpose.Session? = null
+        try {
+            // size our source to the displaced output (match configured WxH);
+            // `Surface.setDefaultBufferSize` is hidden framework API → reflection.
+            setDefaultBufferSize(src, candidate.width, candidate.height)
+            // in-place swap (recorded original restored on every failure).
+            list[0] = src
+            // output = the original app/encoder surface displaced.
+            val swapSession = RecordInterpose.createSession(src, originalSurface)
+            session = swapSession
+            Log.i(TAG, "interpose pick=${pickName(pick, rec709, srgb, p3)} " +
+                "size=${candidate.width}x${candidate.height}")
+            val wrapped = wrapStateCallback(original, list, originalSurface, swapSession)
+            // public SessionConfiguration API (design §2): wrap mStateCallback.
+            // shortcut: "setStateCallback" pinned to Blackmagic 3.5.1.0044 framework.
+            sc.setStateCallback(wrapped)
+            param.args?.let { it[1] = wrapped }
+        } catch (t: Throwable) {
+            // any throw: restore original output surface so direct path runs.
+            disableAndRelease(
+                "swap failed: $t",
+                restoreList = list, restoreSurface = originalSurface,
+                session = session, source = src, output = originalSurface,
+            )
+        }
+    }
+
+    // original callback delegated unchanged; async onConfigureFailed triggers
+    // the same disable + release + restore (design §failure contract). All
+    // other callbacks pass straight through.
+    private fun wrapStateCallback(
+        original: CameraCaptureSession.StateCallback,
+        restoreList: MutableList<Surface>,
+        restoreSurface: Surface,
+        session: RecordInterpose.Session,
+    ): CameraCaptureSession.StateCallback = object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(session: CameraCaptureSession) = original.onConfigured(session)
+
+        // shortcut: "onConfigureFailed" pinned framework callback (Blackmagic 3.5.1.0044).
+        override fun onConfigureFailed(session2: CameraCaptureSession) {
+            disableAndRelease(
+                "onConfigureFailed",
+                restoreList = restoreList, restoreSurface = restoreSurface,
+                session = session, source = session.source, output = session.output,
+            )
+            original.onConfigureFailed(session2)
+        }
+
+        override fun onReady(session: CameraCaptureSession) = original.onReady(session)
+        override fun onActive(session: CameraCaptureSession) = original.onActive(session)
+        override fun onCaptureQueueEmpty(session: CameraCaptureSession) = original.onCaptureQueueEmpty(session)
+        override fun onClosed(session: CameraCaptureSession) = original.onClosed(session)
+        override fun onSurfacePrepared(session: CameraCaptureSession, surface: Surface) =
+            original.onSurfacePrepared(session, surface)
+    }
+
+    // sticky kill switch + restore original output + `interpose skip` + release.
+    private fun disableAndRelease(
+        reason: String,
+        restoreList: MutableList<Surface>? = null,
+        restoreSurface: Surface? = null,
+        session: RecordInterpose.Session? = null,
+        source: Surface? = null,
+        output: Surface? = null,
+    ) {
+        try {
+            if (restoreList != null && restoreSurface != null && restoreList.isNotEmpty()) {
+                restoreList[0] = restoreSurface
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "interpose restore failed: $t")
+        }
+        RecordInterpose.disabled = true
+        logSkip(reason)
+        // release on every failure path; construct a session if none exists
+        // (release still drops our EGL producer; dummy when no output known).
+        val target = session ?: run {
+            val out = output ?: restoreSurface ?: Surface()
+            RecordInterpose.Session(source ?: out, out)
+        }
+        try {
+            RecordInterpose.release(target)
+        } catch (t: Throwable) {
+            Log.w(TAG, "interpose release failed: $t")
+        }
+    }
+
+    private fun logSkip(reason: String) = Log.i(TAG, "interpose skip: $reason")
+
+    // one output in a session + its mutable surface list + configured size.
+    private class RecordCandidate(
+        val list: MutableList<Surface>,
+        val original: Surface,
+        val width: Int,
+        val height: Int,
+        val surfaceType: Int,
+    )
+
+    // Layered record-output identification (design §Approaches). Returns
+    // (candidate, null) or (null, reason); probes EVERY output in EVERY
+    // session via RecordInterpose.probeLog (`session output: type=<t> size=<WxH>`).
+    @Suppress("UNCHECKED_CAST")
+    private fun findRecordSurface(sc: SessionConfiguration): Pair<RecordCandidate?, String?> {
+        // shortcut: "mOutputConfigurations" field pinned to Blackmagic 3.5.1.0044.
+        val raw = readFieldOrNull(sc, "mOutputConfigurations")
+            // shortcut: "getOutputConfigurations" public API pinned to Blackmagic 3.5.1.0044.
+            ?: sc.outputConfigurations
+        val outputs = (raw as? List<*>)?.filterIsInstance<OutputConfiguration>().orEmpty()
+        if (outputs.isEmpty()) return null to "no media codec output"
+
+        val singles = ArrayList<RecordCandidate>()
+        for (o in outputs) {
+            // shortcut: "getConfiguredSize" pinned to Blackmagic 3.5.1.0044 framework.
+            val size = try { o.configuredSize } catch (t: Throwable) { null }
+            val w = size?.width ?: 0
+            val h = size?.height ?: 0
+            // shortcut: "getSurfaceType" pinned to Blackmagic 3.5.1.0044 framework.
+            val type = try { o.surfaceType } catch (t: Throwable) { -1 }
+            // shortcut: "mSurfaces" ArrayList field pinned to Blackmagic 3.5.1.0044.
+            val list = readFieldOrNull(o, "mSurfaces") as? MutableList<Surface>
+            // probe every output in every session, forever (design §2.4).
+            if (list != null) {
+                for (s in list) if (s != null) try { RecordInterpose.probeLog(s, w, h) } catch (_: Throwable) {}
+            } else {
+                // shortcut: "getSurface" pinned to Blackmagic 3.5.1.0044 framework.
+                val s = try { o.surface } catch (t: Throwable) { null }
+                if (s != null) try { RecordInterpose.probeLog(s, w, h) } catch (_: Throwable) {}
+            }
+            // exactly one surface + known size → singles (multi-surface → too ambiguous).
+            if (list != null && list.size == 1 && list[0] != null && w > 0 && h > 0) {
+                singles += RecordCandidate(list, list[0], w, h, type)
+            }
+        }
+        if (singles.isEmpty()) return null to "no media codec output"
+
+        // layer 1: SURFACE_TYPE_MEDIA_CODEC + exactly one match → use.
+        // shortcut: SURFACE_TYPE_MEDIA_CODEC pinned to Blackmagic 3.5.1.0044 framework.
+        val mediaCodec = singles.filter { it.surfaceType == OutputConfiguration.SURFACE_TYPE_MEDIA_CODEC }
+        if (mediaCodec.size == 1) return mediaCodec[0] to null
+        if (mediaCodec.size >= 2) return null to "ambiguous"   // ≥2 candidates → skip + log
+
+        // layer 2: no type match; session has exactly 2 outputs with
+        // different sizes → larger = record (record ≥ preview); tie → skip.
+        if (singles.size == 2) {
+            val a = singles[0]; val b = singles[1]
+            if (a.width.toLong() * a.height != b.width.toLong() * b.height) {
+                return (if (a.width.toLong() * a.height > b.width.toLong() * b.height) a else b) to null
+            }
+            return null to "ambiguous"
+        }
+        return null to "no media codec output"
+    }
+
+    // `Surface.setDefaultBufferSize(int,int)` is hidden framework API;
+    // android.jar compile can't see it, but LSPosed runtime can. Calling it
+    // reflectively keeps CI (real android.jar) green; any failure → caller's
+    // failure contract. shortcut: pinned framework method name.
+    private fun setDefaultBufferSize(surface: Surface, width: Int, height: Int) {
+        val m = surface.javaClass.getMethod(
+            "setDefaultBufferSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        m.invoke(surface, width, height)
+    }
+
+    private fun readFieldOrNull(target: Any?, name: String): Any? =
+        try { readField(target, name) } catch (_: Throwable) { null }
+
+    private fun isPick(pick: Any?, known: Any?, name: String): Boolean =
+        pick != null && (pick === known || pick == known || pick == name)
+
+    private fun pickName(pick: Any?, rec709: Any?, srgb: Any?, p3: Any?): String = when {
+        isPick(pick, srgb, "sRGB") -> "sRGB"
+        isPick(pick, p3, "P3 D65") -> "P3 D65"
+        isPick(pick, rec709, "Rec.709") -> "Rec.709"
+        else -> pick.toString()
     }
 
     // Answer before the original runs: this HAL never holds the two keys,
