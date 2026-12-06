@@ -498,6 +498,14 @@ class Hook : IXposedHookLoadPackage {
     ) {
         // sticky kill switch FIRST: once set, always the direct path.
         if (RecordInterpose.disabled) return
+        // Synchronous framework throw (original `param.throwable`): revert +
+        // sticky disable + release + log; original throwable propagates to app.
+        // EVERY failure path degrades to Rec.709 direct — this check runs
+        // before any pick gates; nothing is swapped yet so revert is a no-op.
+        if (param.throwable != null) {
+            disableAndRelease("synchronous framework failure: ${param.throwable}")
+            return
+        }
         val sc = param.args?.getOrNull(0) as? SessionConfiguration ?: return
         // capturedPick ?: return — no pick, no interposition.
         val pick = pendingPick ?: return
@@ -511,13 +519,6 @@ class Hook : IXposedHookLoadPackage {
             isPick(pick, p3, "P3 D65") -> 2
             else -> return
         }
-        // Synchronous framework throw (original `param.throwable`): revert +
-        // sticky disable + release + log; original throwable propagates to app.
-        if (param.throwable != null) {
-            disableAndRelease("synchronous framework failure: ${param.throwable}")
-            return
-        }
-
         // original mStateCallback (arg1); async onConfigureFailed is wrapped.
         // shortcut: "mStateCallback" field pinned to Blackmagic 3.5.1.0044.
         val original = param.args?.getOrNull(1) as? CameraCaptureSession.StateCallback
