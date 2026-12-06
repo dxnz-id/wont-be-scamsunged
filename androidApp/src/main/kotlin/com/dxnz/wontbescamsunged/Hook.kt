@@ -577,11 +577,12 @@ class Hook : IXposedHookLoadPackage {
                 "size=${candidate.width}x${candidate.height}")
             val wrapped = wrapStateCallback(original, list, originalSurface, swapSession)
             // public SessionConfiguration API (design §2): wrap mStateCallback.
-            // shortcut: "setStateCallback" pinned to Blackmagic 3.5.1.0044 framework.
-            // hidden on the compile classpath (public android.jar) → reflection.
-            sc.javaClass.getMethod("setStateCallback", CameraCaptureSession.StateCallback::class.java)
-                .invoke(sc, wrapped)
-            // single-arg overload has no args[1]; sc.setStateCallback above is the real application.
+            // shortcut: "mStateCallback" is a final field set via constructor —
+            // SessionConfiguration has no setStateCallback method (NoSuchMethodException
+            // proven on device 19:48:50); the framework reads the field when it applies
+            // the config, which happens after this after-hook returns.
+            XposedHelpers.setObjectField(sc, "mStateCallback", wrapped)
+            // single-arg overload has no args[1]; the mStateCallback write above is the real application.
             param.args?.let { if (it.size > 1) it[1] = wrapped }
         } catch (t: Throwable) {
             // any throw: restore original output surface so direct path runs.

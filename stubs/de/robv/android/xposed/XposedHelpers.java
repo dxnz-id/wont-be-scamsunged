@@ -8,4 +8,8 @@ public class XposedHelpers {
         // stub — real implementation provided by LSPosed at runtime
         return null;
     }
+
+    // stub — real implementation provided by LSPosed at runtime
+    // writes the named field (final included) on obj; real API returns void
+    public static void setObjectField(Object obj, String fieldName, Object value) {}
 }
