@@ -457,10 +457,11 @@ class Hook : IXposedHookLoadPackage {
             // Plain reflection: the compile-time Xposed stub exposes no
             // findClass (see hookByReflection); hookMethod matches by name
             // only, so the exact signature is not needed.
-            // shortcut: "setSessionParameters" is pinned to this device
-            // framework (CameraDeviceImpl, Blackmagic 3.5.1.0044 stack) —
-            // args[0] is SessionConfiguration, args[1] the mStateCallback;
-            // hook moved from "createCaptureSession" to "setSessionParameters".
+            // shortcut: hook point is createCaptureSession(SessionConfiguration)
+            // because pick change does a full camera reopen (fresh.log 13:29:38
+            // CameraService::connect) and no session-parameters setter exists
+            // on this framework; single arg — StateCallback comes from
+            // sc.mStateCallback (existing readFieldOrNull fallback).
             val cameraDevice = Class.forName(SESSION_CAPTURE_CLASS, false, classLoader)
             val interpose = object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) = interposeAfterSessionParameters(param, rec709, srgb, p3)
@@ -468,21 +469,24 @@ class Hook : IXposedHookLoadPackage {
             var hooked = 0
             for (m in cameraDevice.declaredMethods) {
                 // shortcut: pinned framework method name (see above).
-                if (m.name != "setSessionParameters") continue
+                if (m.name != "createCaptureSession") continue
+                // only the single-SessionConfiguration overload; the
+                // List<Surface>/List<OutputConfiguration> overloads stay untouched.
+                if (m.parameterTypes.size != 1 || m.parameterTypes[0] != SessionConfiguration::class.java) continue
                 XposedBridge.hookMethod(m, interpose)
                 hooked++
             }
             if (hooked == 0) {
-                Log.e(TAG, "no setSessionParameters; the record path is never interposed")
+                Log.e(TAG, "no createCaptureSession(SessionConfiguration); the record path is never interposed")
             } else {
-                Log.i(TAG, "hook installed: session $SESSION_CAPTURE_CLASS.setSessionParameters ($hooked)")
+                Log.i(TAG, "hook installed: session $SESSION_CAPTURE_CLASS.createCaptureSession ($hooked)")
             }
         } catch (t: Throwable) {
             Log.e(TAG, "session interpose hook failed", t)
         }
     }
 
-    // After setSessionParameters (the app has handed the framework a fully
+    // After createCaptureSession (the app has handed the framework a fully
     // built SessionConfiguration): swap the media-recorder output surface
     // for RecordInterpose's own source surface so the module re-blits
     // converted pixels onto the original encoder surface. Everything here
@@ -577,7 +581,8 @@ class Hook : IXposedHookLoadPackage {
             // hidden on the compile classpath (public android.jar) → reflection.
             sc.javaClass.getMethod("setStateCallback", CameraCaptureSession.StateCallback::class.java)
                 .invoke(sc, wrapped)
-            param.args?.let { it[1] = wrapped }
+            // single-arg overload has no args[1]; sc.setStateCallback above is the real application.
+            param.args?.let { if (it.size > 1) it[1] = wrapped }
         } catch (t: Throwable) {
             // any throw: restore original output surface so direct path runs.
             disableAndRelease(

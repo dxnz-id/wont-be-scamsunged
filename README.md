@@ -57,7 +57,7 @@ Blur is not guaranteed on every One UI build — the hook only forces the flags 
 | SystemUI floating-feature keys and `CoreRune` blur flags | Forces the blur gate on (`TRUE`). |
 | One UI Home animation tier and AOD item | Sets the launcher tier to `HighEnd` and enables `clocktransition`. |
 | Blackmagic Camera color-space menu | Exposes the sRGB and P3 D65 entries by supplying the Camera2 profile and capability keys the menu is gated on. |
-| Record output interposition (`setSessionParameters`) | For sRGB / P3 D65 picks, swaps the recording output for a module-owned surface, converts BT.709 frames on a GL thread, and forwards them with their original timestamps. Rec.709 stays on the direct path. |
+| Record output interposition (`createCaptureSession`) | For sRGB / P3 D65 picks, swaps the recording output for a module-owned surface, converts BT.709 frames on a GL thread, and forwards them with their original timestamps. Rec.709 stays on the direct path. |
 
 ### Record behavior
 
