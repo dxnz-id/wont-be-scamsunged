@@ -30,7 +30,7 @@ object RecordInterpose {
     // Task 6 flips this for the identity on-device test build: every pick
     // runs uMode=0 passthrough so transport (ST → shader → encoder) can be
     // measured against a Rec.709 control clip before conversion is enabled.
-    const val FORCE_IDENTITY = false
+    const val FORCE_IDENTITY = true
 
     // uMode for the shader: 0 = identity passthrough, 1 = sRGB encode,
     // 2 = P3 encode. Set per interposed session by the hook (the menu pick);
