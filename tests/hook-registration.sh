@@ -113,8 +113,22 @@ grep -q '"invokeSuspend"' "$HOOK" \
   || { echo "FAIL: Hook.kt does not hook invokeSuspend"; exit 1; }
 grep -q 'utils.entity.ColorSpaceProfile' "$HOOK" \
   || { echo "FAIL: Hook.kt does not resolve the ColorSpaceProfile enum"; exit 1; }
-grep -q 'MENU_PROFILE_FIELDS = listOf("x", "y")' "$HOOK" \
-  || { echo "FAIL: menu list must be ColorSpaceProfile x (sRGB) + y (P3 D65)"; exit 1; }
+grep -q 'MENU_PROFILE_FIELDS = listOf("w", "x", "y")' "$HOOK" \
+  || { echo "FAIL: menu list must be ColorSpaceProfile w (Rec.709) + x (sRGB) + y (P3 D65)"; exit 1; }
+# Selection guard: the pick persists through settings/model/h->F and
+# settings/f->p0, and the session's auto rewrite of Rec.709 through p0
+# is the revert. A typo in an obfuscated name fails silently — the hook
+# never matches and only logcat would say so — so each is asserted.
+grep -q 'com.blackmagicdesign.android.settings.model.h' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not target selectColorSpace (settings.model.h)"; exit 1; }
+grep -q 'com.blackmagicdesign.android.settings.f' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not target setColorSpaceProfile (settings.f)"; exit 1; }
+grep -q '"p0"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook setColorSpaceProfile (p0)"; exit 1; }
+grep -q '"F"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook selectColorSpace (F)"; exit 1; }
+grep -q 'listOf("ld6", "ss4")' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not name the menu pick callers"; exit 1; }
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
 

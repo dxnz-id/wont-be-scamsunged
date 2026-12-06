@@ -55,10 +55,24 @@ class Hook : IXposedHookLoadPackage {
             "com.blackmagicdesign.android.settings.model.SettingsModel\$availableColorSpaces\$1"
         const val MENU_PROFILE_CLASS =
             "com.blackmagicdesign.android.utils.entity.ColorSpaceProfile"
-        // Enum statics: x = sRGB, y = P3 D65 (Display P3). Obfuscated field
-        // names, but fixed for this app build; valueOf would pin the enum
-        // display names instead ("sRGB", "P3 D65").
-        val MENU_PROFILE_FIELDS = listOf("x", "y")
+        // Enum statics: w = Rec.709 (the default entry, kept selectable),
+        // x = sRGB, y = P3 D65 (Display P3). Obfuscated field names, but
+        // fixed for this app build; valueOf would pin the enum display
+        // names instead ("Rec.709", "sRGB", "P3 D65").
+        val MENU_PROFILE_FIELDS = listOf("w", "x", "y")
+        // Selection guard: the menu's pick is persisted by
+        // settings/model/h->F (selectColorSpace) through settings/f->p0
+        // (setColorSpaceProfile); session setup writes Rec.709 again from
+        // its cache right after a pick, and that second write is the
+        // revert. p0 therefore drops Rec.709 unless h->F just ran with one
+        // from the menu's handlers — ld6 and ss4 are the only non-session
+        // callers of h->F (default package, obfuscated).
+        // shortcut: all three names pin this app build; an update renames
+        // them and the guard stops installing (each failure logged) —
+        // re-derive from the dex after a Blackmagic update.
+        const val SETTINGS_MODEL_CLASS = "com.blackmagicdesign.android.settings.model.h"
+        const val SETTINGS_MANAGER_CLASS = "com.blackmagicdesign.android.settings.f"
+        val SELECT_CALLERS = listOf("ld6", "ss4")
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -94,6 +108,7 @@ class Hook : IXposedHookLoadPackage {
             hookCameraCharacteristics()
             hookProfileAccessors()
             hookColorSpaceMenu(lpparam.classLoader)
+            hookColorSpaceSelection(lpparam.classLoader)
             return
         }
 
@@ -243,7 +258,7 @@ class Hook : IXposedHookLoadPackage {
 
     // The accessor answers never reach the menu: replace the lambda's own
     // answer wholesale. The downstream filter (encoder profile levels, codec
-    // mime) is device-static and passes both spaces, but it runs on the
+    // mime) is device-static and passes all three spaces, but it runs on the
     // cache's list — skipping it here also covers a cache miss, where the
     // lambda would otherwise return an empty list.
     private fun hookColorSpaceMenu(classLoader: ClassLoader) {
@@ -271,6 +286,82 @@ class Hook : IXposedHookLoadPackage {
             Log.i(TAG, "hook installed: availableColorSpaces -> $spaces")
         } catch (t: Throwable) {
             Log.e(TAG, "menu hook failed", t)
+        }
+    }
+
+    // Set only when h->F runs with Rec.709 from a menu handler; every
+    // p0 call clears it, so a grant never outlives the pick that made it.
+    @Volatile
+    private var allowRec709Write = false
+
+    // Every color-space write funnels through p0, so one guard covers
+    // the session's cache rewrite, the codec re-apply and any other auto
+    // path. Blocking only Rec.709 leaves sRGB/P3 picks untouched and
+    // keeps session setup (which reads l/n, not this) out of the way.
+    private fun hookColorSpaceSelection(classLoader: ClassLoader) {
+        val profile = try {
+            // initialize = true so the enum <clinit> has run (see menu hook).
+            Class.forName(MENU_PROFILE_CLASS, true, classLoader)
+        } catch (t: Throwable) {
+            Log.e(TAG, "selection guard: ColorSpaceProfile missing", t)
+            return
+        }
+        val rec709 = try {
+            profile.getDeclaredField("w").let {
+                it.isAccessible = true
+                it.get(null)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "selection guard: Rec.709 constant missing", t)
+            return
+        }
+        try {
+            XposedHelpers.findAndHookMethod(
+                SETTINGS_MANAGER_CLASS, classLoader, "p0", profile,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val write = param.args?.getOrNull(0)
+                        if (write !== rec709) {
+                            allowRec709Write = false
+                            return
+                        }
+                        if (allowRec709Write) {
+                            allowRec709Write = false
+                            Log.i(TAG, "Rec.709 write allowed (user pick)")
+                            return
+                        }
+                        // Void method: a null result skips the original
+                        // without tripping Xposed's non-null check.
+                        Log.i(TAG, "blocked auto Rec.709 write (selection revert)")
+                        param.setResult(null)
+                    }
+                })
+            Log.i(TAG, "hook installed: write guard ${SETTINGS_MANAGER_CLASS}.p0")
+        } catch (t: Throwable) {
+            Log.e(TAG, "write guard failed", t)
+        }
+        try {
+            XposedHelpers.findAndHookMethod(
+                SETTINGS_MODEL_CLASS, classLoader, "F", profile,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val picked = param.args?.getOrNull(0)
+                        // h->F is synchronous, so the menu handler's frame
+                        // (ld6/ss4) is on the stack here; a session caller
+                        // (core/a) is not a menu pick and gets no grant.
+                        val caller = Thread.currentThread().stackTrace
+                            .firstOrNull { it.className in SELECT_CALLERS }
+                            ?.className
+                        allowRec709Write = picked === rec709 && caller != null
+                        Log.i(
+                            TAG,
+                            "selectColorSpace $picked allow=$allowRec709Write caller=$caller",
+                        )
+                    }
+                })
+            Log.i(TAG, "hook installed: pick flag ${SETTINGS_MODEL_CLASS}.F")
+        } catch (t: Throwable) {
+            Log.e(TAG, "pick flag failed", t)
         }
     }
 
