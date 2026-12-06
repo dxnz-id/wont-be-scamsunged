@@ -77,7 +77,7 @@ Note: shader constants are placeholders; the real BT.709 matrix (YCbCr → RGB w
 
 **Step 1:** Delete the Approach A body: `readField(configuration, "mColorSpace")` write, `clearColorSpace()` reflection, the fallback `ColorSpace` writes. Keep: n2/m2 pick capture, `autoRec709` guard + `blocked auto Rec.709 write` log.
 
-**Step 2:** Replace with the interpose decision (after-hook on `setSessionParameters`):
+**Step 2:** Replace with the interpose decision (beforeHook swap + afterHook restore on `setSessionParameters`):
 
 ```kotlin
 val pick = capturedPick ?: return

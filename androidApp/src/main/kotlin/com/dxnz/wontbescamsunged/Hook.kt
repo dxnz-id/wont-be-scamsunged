@@ -464,6 +464,10 @@ class Hook : IXposedHookLoadPackage {
             // sc.mStateCallback (existing readFieldOrNull fallback).
             val cameraDevice = Class.forName(SESSION_CAPTURE_CLASS, false, classLoader)
             val interpose = object : XC_MethodHook() {
+                // swap runs BEFORE the framework reads sc (output surfaces +
+                // mStateCallback synchronously inside createCaptureSession);
+                // after restores first on every path (design round-6).
+                override fun beforeHookedMethod(param: MethodHookParam) = interposeBeforeSessionParameters(param, rec709, srgb, p3)
                 override fun afterHookedMethod(param: MethodHookParam) = interposeAfterSessionParameters(param, rec709, srgb, p3)
             }
             var hooked = 0
@@ -486,17 +490,22 @@ class Hook : IXposedHookLoadPackage {
         }
     }
 
-    // After createCaptureSession (the app has handed the framework a fully
-    // built SessionConfiguration): swap the media-recorder output surface
-    // for RecordInterpose's own source surface so the module re-blits
-    // converted pixels onto the original encoder surface. Everything here
-    // is best-effort: any doubt → log `interpose skip: <reason>`, restore
-    // the original surface, and the session runs untouched = Rec.709 direct.
+    // Before createCaptureSession (the app has handed the framework a fully
+    // built SessionConfiguration; nothing read yet): swap the media-recorder
+    // output surface for RecordInterpose's own source surface so the module
+    // re-blits converted pixels onto the original encoder surface. The
+    // framework reads SessionConfiguration's output surfaces AND
+    // mStateCallback synchronously inside createCaptureSession, so the
+    // mutation must happen here (beforeHookedMethod); interposeAfterSessionParameters
+    // restores both before the app can observe them. Everything here is
+    // best-effort: any doubt → log `interpose skip: <reason>`, restore, and
+    // the session runs untouched = Rec.709 direct; in every failure case
+    // return normally so the ORIGINAL method still runs (direct path).
     // Failure contract (hard): release + RecordInterpose.disabled = true +
     // `interpose skip: <reason>`; never a black/broken recording.
     // `interpose pick=<nama> size=<WxH>`, `interpose skip:`, `session output:`,
     // `uMode=0` identity are the log surface; guard log `blocked auto Rec.709 write` unchanged.
-    private fun interposeAfterSessionParameters(
+    private fun interposeBeforeSessionParameters(
         param: MethodHookParam,
         rec709: Any,
         srgb: Any,
@@ -504,32 +513,38 @@ class Hook : IXposedHookLoadPackage {
     ) {
         // sticky kill switch FIRST: once set, always the direct path.
         if (RecordInterpose.disabled) return
-        // Synchronous framework throw (original `param.throwable`): revert +
-        // sticky disable + release + log; original throwable propagates to app.
-        // EVERY failure path degrades to Rec.709 direct — this check runs
-        // before any pick gates; nothing is swapped yet so revert is a no-op.
-        if (param.throwable != null) {
-            disableAndRelease("synchronous framework failure: ${param.throwable}")
-            return
-        }
+        // no `param.throwable` check here: the original method has not run
+        // yet; synchronous-framework-failure handling lives in
+        // interposeAfterSessionParameters (nothing mutated yet at this point).
         val sc = param.args?.getOrNull(0) as? SessionConfiguration ?: return
         // capturedPick ?: return — no pick, no interposition.
         val pick = pendingPick ?: return
         // pick == "Rec.709" → no interposition, direct path (guard ordering
-        // with the `blocked auto Rec.709 write` selection guard untouched).
-        if (isPick(pick, rec709, "Rec.709")) return
+        // with the `blocked auto Rec.709 write` selection guard untouched);
+        // drop any producer a previous interposed session left on the
+        // encoder queue before this direct session (design §3a).
+        if (isPick(pick, rec709, "Rec.709")) {
+            RecordInterpose.releaseDirect()
+            return
+        }
         // uMode for the shader: 1 = sRGB, 2 = P3 (set before creating the
         // session); 0 identity unused here (Task 6). Unknown pick → direct.
         val mode = when {
             isPick(pick, srgb, "sRGB") -> 1
             isPick(pick, p3, "P3 D65") -> 2
-            else -> return
+            else -> {
+                RecordInterpose.releaseDirect()
+                return
+            }
         }
         // original mStateCallback (arg1); async onConfigureFailed is wrapped.
         // shortcut: "mStateCallback" field pinned to Blackmagic 3.5.1.0044.
         val original = param.args?.getOrNull(1) as? CameraCaptureSession.StateCallback
             ?: readFieldOrNull(sc, "mStateCallback") as? CameraCaptureSession.StateCallback
-            ?: return
+        if (original == null) {
+            RecordInterpose.releaseDirect()
+            return
+        }
 
         // layered identification (design §failure contract):
         //   1. mOutputConfigurations → mSurfaces of each OutputConfiguration
@@ -538,13 +553,15 @@ class Hook : IXposedHookLoadPackage {
         val selection = try {
             findRecordSurface(sc)
         } catch (t: Throwable) {
-            // any throw on the identification path → degrade to Rec.709 direct.
+            // any throw on the identification path → degrade to Rec.709 direct;
+            // nothing mutated yet — pass no restore args.
             disableAndRelease("identification failed: $t")
             return
         }
         val candidate = selection.first
         if (candidate == null) {
             logSkip(selection.second ?: "no media codec output")
+            RecordInterpose.releaseDirect()
             return
         }
 
@@ -557,6 +574,8 @@ class Hook : IXposedHookLoadPackage {
         val src = try {
             RecordInterpose.createSource()
         } catch (t: Throwable) {
+            // nothing mutated yet (createSource ran before any swap);
+            // restore args are harmless no-ops — kept for the contract.
             disableAndRelease(
                 "gl not ready",
                 restoreList = list, restoreSurface = originalSurface, output = originalSurface,
@@ -564,35 +583,117 @@ class Hook : IXposedHookLoadPackage {
             return
         }
         var session: RecordInterpose.Session? = null
+        // set once list[0] has been overwritten with src (restore required on any throw after)
+        var listMutated = false
+        // set once sc.mStateCallback has been overwritten with wrapped
+        var callbackWrapped = false
         try {
             // size our source to the displaced output (match configured WxH);
             // sizing lives in RecordInterpose on the SurfaceTexture — Surface has no such method (proven on device).
             RecordInterpose.setSourceSize(candidate.width, candidate.height)
             // in-place swap (recorded original restored on every failure).
             list[0] = src
+            listMutated = true
             // output = the original app/encoder surface displaced.
             val swapSession = RecordInterpose.createSession(src, originalSurface)
             session = swapSession
-            Log.i(TAG, "interpose pick=${pickName(pick, rec709, srgb, p3)} " +
-                "size=${candidate.width}x${candidate.height}")
             val wrapped = wrapStateCallback(original, list, originalSurface, swapSession)
             // public SessionConfiguration API (design §2): wrap mStateCallback.
             // shortcut: "mStateCallback" is a final field set via constructor —
             // SessionConfiguration has no setStateCallback method (NoSuchMethodException
-            // proven on device 19:48:50); the framework reads the field when it applies
-            // the config, which happens after this after-hook returns.
+            // proven on device 19:48:50); we set it in beforeHookedMethod so
+            // the framework reads the wrapped callback synchronously inside
+            // createCaptureSession; interposeAfterSessionParameters restores
+            // the original field before the app can observe it.
             XposedHelpers.setObjectField(sc, "mStateCallback", wrapped)
+            callbackWrapped = true
             // single-arg overload has no args[1]; the mStateCallback write above is the real application.
             param.args?.let { if (it.size > 1) it[1] = wrapped }
+            Log.i(TAG, "interpose pick=${pickName(pick, rec709, srgb, p3)} " +
+                "size=${candidate.width}x${candidate.height}")
+            // stash what the after-hook must restore; before/after hooks run
+            // on the same caller thread. Set last: nothing may throw after.
+            pendingSwap.set(Swap(list, originalSurface, sc, original))
         } catch (t: Throwable) {
-            // any throw: restore original output surface so direct path runs.
-            disableAndRelease(
-                "swap failed: $t",
-                restoreList = list, restoreSurface = originalSurface,
-                session = session, source = src, output = originalSurface,
-            )
+            // any throw AFTER list[0] = src: restore original output +
+            // original callback + clear slot BEFORE the existing failure
+            // contract; any throw before the list mutation: no restore args.
+            if (listMutated) {
+                try {
+                    list[0] = originalSurface
+                } catch (rt: Throwable) {
+                    Log.w(TAG, "interpose restore failed: $rt")
+                }
+                if (callbackWrapped) {
+                    try {
+                        XposedHelpers.setObjectField(sc, "mStateCallback", original)
+                    } catch (rt: Throwable) {
+                        Log.w(TAG, "interpose restore failed: $rt")
+                    }
+                }
+                pendingSwap.set(null)
+                // any throw: restore original output surface so direct path runs.
+                disableAndRelease(
+                    "swap failed: $t",
+                    restoreList = list, restoreSurface = originalSurface,
+                    session = session, source = src, output = originalSurface,
+                )
+            } else {
+                disableAndRelease("swap failed: $t")
+            }
         }
     }
+
+    // After createCaptureSession returns: ALWAYS restore first — the app's
+    // own objects are pristine again before anything else runs — then map a
+    // synchronous framework throw; a live interposed session needs nothing
+    // here (async onConfigureFailed is wrapped on mStateCallback, unchanged).
+    private fun interposeAfterSessionParameters(
+        param: MethodHookParam,
+        rec709: Any,
+        srgb: Any,
+        p3: Any,
+    ) {
+        // before/after hooks run on the same caller thread; clear unconditionally.
+        val swap = pendingSwap.get()
+        pendingSwap.set(null)
+        if (swap != null) {
+            // restore original output + original callback whether or not the
+            // original method threw; wrap in try/catch like disableAndRelease.
+            try {
+                swap.list[0] = swap.originalSurface
+            } catch (t: Throwable) {
+                Log.w(TAG, "interpose restore failed: $t")
+            }
+            try {
+                XposedHelpers.setObjectField(swap.sc, "mStateCallback", swap.originalCallback)
+            } catch (t: Throwable) {
+                Log.w(TAG, "interpose restore failed: $t")
+            }
+        }
+        // Synchronous framework throw: restore done above; revert + sticky
+        // disable + release + log; original throwable propagates to app.
+        // EVERY failure path degrades to Rec.709 direct; restore args are
+        // unnecessary (already restored) but harmless — keep existing shape.
+        if (param.throwable != null) {
+            disableAndRelease("synchronous framework failure: ${param.throwable}")
+            return
+        }
+        // otherwise the interposed session is live: framework configured
+        // with our src; wrapped callback installed for async onConfigureFailed
+        // → disableAndRelease path unchanged.
+    }
+
+    // What interposeBeforeSessionParameters stashed for interposeAfterSessionParameters
+    // to restore; per-caller-thread (before/after hooks share it).
+    private data class Swap(
+        val list: MutableList<Surface>,
+        val originalSurface: Surface,
+        val sc: SessionConfiguration,
+        val originalCallback: CameraCaptureSession.StateCallback,
+    )
+
+    private val pendingSwap = ThreadLocal<Swap?>()
 
     // original callback delegated unchanged; async onConfigureFailed triggers
     // the same disable + release + restore (design §failure contract). All

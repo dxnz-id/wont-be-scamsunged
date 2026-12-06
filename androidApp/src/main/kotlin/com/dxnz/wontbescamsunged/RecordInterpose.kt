@@ -69,6 +69,13 @@ object RecordInterpose {
         runOnGl { destroyWindowSurfaceOrDisable() }
     }
 
+    // Direct (non-interposed) session: drop the pending output and detach our
+    // producer from the previous interposed session's encoder queue (design §3a).
+    fun releaseDirect() {
+        pendingOutput = null
+        runOnGl { destroyWindowSurfaceOrDisable() }
+    }
+
     // The module SurfaceTexture's surface, created once on the GL thread
     // (design §3b): the texture name and the frame callback both belong to
     // that thread. The hook calls setDefaultBufferSize on the result per
