@@ -153,6 +153,8 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'interpose skip:' Hook.kt || fail "interpose skip log missing"
   grep -q 'session output:' RecordInterpose.kt || fail "session output probe log missing"
   grep -q 'uMode' RecordInterpose.kt || fail "shader uMode missing"
+  grep -q 'gl window: query failed' RecordInterpose.kt || fail "non-fatal query fallback missing"
+  grep -q 'configuredW' RecordInterpose.kt || fail "configured size fallback missing"
   grep -q 'blocked auto Rec.709 write' Hook.kt || fail "guard log missing"
 )
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
