@@ -143,14 +143,18 @@ grep -q 'android.hardware.camera2.impl.CameraDeviceImpl' "$HOOK" \
   || { echo "FAIL: Hook.kt does not target CameraDeviceImpl"; exit 1; }
 grep -q '"createCaptureSession"' "$HOOK" \
   || { echo "FAIL: Hook.kt does not hook createCaptureSession"; exit 1; }
-grep -q 'clearColorSpace()' "$HOOK" \
-  || { echo "FAIL: Hook.kt must clearColorSpace (never set a non-convertible id)"; exit 1; }
-# Rec.709 has no convertible Named: BT709/4 is rejected serverside and
-# fails the session with a black preview.
-if grep -q 'setColorSpace(ColorSpace\.Named\.BT709' "$HOOK"; then
-  echo "FAIL: Hook.kt must never set Named.BT709 (fails the session)"
-  exit 1
-fi
+# GL interpose (fase 1) — approach A (session colorSpace) removed
+# The asserts below use bare source filenames, so run them where they resolve.
+fail() { echo "FAIL: $1"; exit 1; }
+(
+  cd androidApp/src/main/kotlin/com/dxnz/wontbescamsunged
+  ! grep -q "clearColorSpace" Hook.kt || fail "Approach A clearColorSpace still present"
+  grep -q 'interpose pick=' Hook.kt || fail "interpose pick log missing"
+  grep -q 'interpose skip:' Hook.kt || fail "interpose skip log missing"
+  grep -q 'session output:' RecordInterpose.kt || fail "session output probe log missing"
+  grep -q 'uMode' RecordInterpose.kt || fail "shader uMode missing"
+  grep -q 'blocked auto Rec.709 write' Hook.kt || fail "guard log missing"
+)
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
 
