@@ -98,6 +98,10 @@ object RecordInterpose {
     // Size our source buffers to the displaced output's configured WxH.
     // SurfaceTexture.setDefaultBufferSize is the real API (Surface has none).
     fun setSourceSize(width: Int, height: Int) {
+        // Authoritative WxH: fallback for window-surface sizing when the EGL
+        // query on a fresh encoder input surface fails or reports 0x0.
+        configuredW = width
+        configuredH = height
         val ok = runOnGl {
             val st = surfaceTexture ?: throw IllegalStateException("gl not ready")
             st.setDefaultBufferSize(width, height)
@@ -321,6 +325,10 @@ object RecordInterpose {
                 throw IllegalStateException("eglPresentationTimeANDROID failed")
             }
             if (!EGL14.eglSwapBuffers(display, target)) throw eglFail("eglSwapBuffers")
+            if (!loggedFirstDraw) {
+                loggedFirstDraw = true
+                Log.i(TAG, "gl frame: first delivered")
+            }
         } catch (t: Throwable) {
             fail("gl frame error: $t")
         }
@@ -338,6 +346,7 @@ object RecordInterpose {
             windowSurface = EGL14.EGL_NO_SURFACE
             boundOutput = null
             windowAttempts = 0
+            loggedFirstDraw = false
         }
         if (windowAttempts >= MAX_WINDOW_ATTEMPTS) {
             // Terminal: an EGL failure must degrade to the direct path, so
@@ -357,17 +366,37 @@ object RecordInterpose {
             }
             return
         }
-        val size = IntArray(2)
-        if (!EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, size, 0) || size[0] <= 0 ||
-            !EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, size, 0) || size[1] <= 0
-        ) {
-            EGL14.eglDestroySurface(display, surface)
-            throw eglFail("eglQuerySurface")
+        // Sizing is advisory: a fresh encoder input surface can report 0x0 or
+        // fail the query while its BufferQueue has no buffer yet. Capture the
+        // EGL error immediately, before any other EGL call; never destroy the
+        // created surface on a sizing problem.
+        val wBuf = IntArray(1)
+        val hBuf = IntArray(1)
+        val okW = EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, wBuf, 0)
+        val okH = EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, hBuf, 0)
+        val err = EGL14.eglGetError()
+        val w = wBuf[0]
+        val h = hBuf[0]
+        if (okW && okH && w > 0 && h > 0) {
+            viewportW = w
+            viewportH = h
+            Log.i(TAG, "gl window: created ${w}x${h}")
+        } else {
+            Log.w(TAG, "gl window: query failed okW=$okW w=$w okH=$okH h=$h " +
+                "err=0x${Integer.toHexString(err)} " +
+                "(using configured ${configuredW}x${configuredH})")
+            if (configuredW <= 0 || configuredH <= 0) {
+                // Nothing to size from → contract (unchanged eglQuerySurface
+                // failure); surface not yet bound, error already captured.
+                throw IllegalStateException(
+                    "eglQuerySurface failed: 0x${Integer.toHexString(err)}")
+            }
+            viewportW = configuredW
+            viewportH = configuredH
         }
         windowSurface = surface
         boundOutput = output
-        viewportW = size[0]
-        viewportH = size[1]
+        loggedFirstDraw = false
     }
 
     // release() path: detach + destroy the window surface — our producer on
@@ -467,6 +496,11 @@ object RecordInterpose {
     private var pendingOutput: Surface? = null
     @Volatile
     private var windowAttempts = 0
+    // Authoritative configured WxH from setSourceSize; 0 until first set.
+    @Volatile
+    private var configuredW = 0
+    @Volatile
+    private var configuredH = 0
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var config: EGLConfig? = null
@@ -474,6 +508,8 @@ object RecordInterpose {
     private var boundOutput: Surface? = null
     private var viewportW = 0
     private var viewportH = 0
+    // One-shot `gl frame: first delivered` per window surface; reset on rebind.
+    private var loggedFirstDraw = false
     private var program = 0
     private var aPosLoc = 0
     private var uTexLoc = 0
