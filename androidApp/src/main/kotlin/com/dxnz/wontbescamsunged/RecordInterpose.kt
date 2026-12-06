@@ -138,9 +138,16 @@ object RecordInterpose {
                 latch.countDown()
             }
         }
-        if (!posted) return null
+        // Dead or hung GL thread: stop attempting interposition for good —
+        // callers get null (createSource throws, release no-ops) and the
+        // hook's next decision takes the direct path.
+        if (!posted) {
+            disabled = true
+            return null
+        }
         if (!latch.await(2, TimeUnit.SECONDS)) {
             Log.e(TAG, "gl thread not responding")
+            disabled = true
             return null
         }
         return result
@@ -314,7 +321,13 @@ object RecordInterpose {
             boundOutput = null
             windowAttempts = 0
         }
-        if (windowAttempts >= MAX_WINDOW_ATTEMPTS) return
+        if (windowAttempts >= MAX_WINDOW_ATTEMPTS) {
+            // Terminal: an EGL failure must degrade to the direct path, so
+            // throw into drawFrame's catch → fail() instead of dropping
+            // frames forever with disabled still false.
+            throw IllegalStateException(
+                "eglCreateWindowSurface gave up after $MAX_WINDOW_ATTEMPTS attempts")
+        }
         windowAttempts++
         val cfg = config ?: throw IllegalStateException("egl config missing")
         val surface = EGL14.eglCreateWindowSurface(display, cfg, output, EGL_NONE_LIST, 0)
@@ -398,8 +411,9 @@ object RecordInterpose {
     // val, not const: trimIndent() is not a compile-time constant.
     private val FRAGMENT_SHADER = """
         #version 300 es
+        #extension GL_OES_EGL_image_external_essl3 : require
         precision mediump float;
-        uniform sampler2D uTex;
+        uniform samplerExternalOES uTex;
         uniform int uMode;            // 0 = passthrough (identity), 1 = sRGB encode, 2 = P3 encode
         in vec2 vTexCoord;
         out vec4 fragColor;
