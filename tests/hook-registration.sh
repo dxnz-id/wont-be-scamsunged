@@ -129,6 +129,28 @@ grep -q '"F"' "$HOOK" \
   || { echo "FAIL: Hook.kt does not hook selectColorSpace (F)"; exit 1; }
 grep -q 'listOf("ld6", "ss4")' "$HOOK" \
   || { echo "FAIL: Hook.kt does not name the menu pick callers"; exit 1; }
+# Session wiring (Approach A): the pick is captured at camera model g->n2
+# (settings/f->q through g->h) and applied to SessionConfiguration before
+# createCaptureSession delegates. Same silent-failure mode as above: one
+# renamed field and the pick never reaches the session.
+grep -q 'com.blackmagicdesign.android.camera.model.g' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not target the camera model (g)"; exit 1; }
+grep -q 'SESSION_START_METHOD = "n2"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook the session start (n2)"; exit 1; }
+grep -q 'PICK_FLOW_FIELD = "q"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not read the pick pl5 (settings.f.q)"; exit 1; }
+grep -q 'android.hardware.camera2.impl.CameraDeviceImpl' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not target CameraDeviceImpl"; exit 1; }
+grep -q '"createCaptureSession"' "$HOOK" \
+  || { echo "FAIL: Hook.kt does not hook createCaptureSession"; exit 1; }
+grep -q 'clearColorSpace()' "$HOOK" \
+  || { echo "FAIL: Hook.kt must clearColorSpace (never set a non-convertible id)"; exit 1; }
+# Rec.709 has no convertible Named: BT709/4 is rejected serverside and
+# fails the session with a black preview.
+if grep -q 'setColorSpace(ColorSpace\.Named\.BT709' "$HOOK"; then
+  echo "FAIL: Hook.kt must never set Named.BT709 (fails the session)"
+  exit 1
+fi
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
 

@@ -6,6 +6,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.ColorSpaceProfiles
 import android.hardware.camera2.params.DynamicRangeProfiles
+import android.hardware.camera2.params.SessionConfiguration
 import android.util.Log
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -73,6 +74,19 @@ class Hook : IXposedHookLoadPackage {
         const val SETTINGS_MODEL_CLASS = "com.blackmagicdesign.android.settings.model.h"
         const val SETTINGS_MANAGER_CLASS = "com.blackmagicdesign.android.settings.f"
         val SELECT_CALLERS = listOf("ld6", "ss4")
+        // Session wiring: the pick lives in settings/f->q (a pl5 whose f
+        // field is the StateFlow), and the settings/f instance is camera
+        // model g->h. g->n2 runs at every session start before
+        // createCaptureSession, so one capture there covers cold launch
+        // (q is loaded from Room at app init) and same-session picks alike.
+        // shortcut: these names pin this app build like the guard above —
+        // re-derive from the dex after a Blackmagic update.
+        const val CAMERA_MODEL_CLASS = "com.blackmagicdesign.android.camera.model.g"
+        const val SESSION_START_METHOD = "n2"
+        const val SETTINGS_INSTANCE_FIELD = "h"
+        const val PICK_FLOW_FIELD = "q"
+        const val FLOW_VALUE_FIELD = "f"
+        const val SESSION_CAPTURE_CLASS = "android.hardware.camera2.impl.CameraDeviceImpl"
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -109,6 +123,7 @@ class Hook : IXposedHookLoadPackage {
             hookProfileAccessors()
             hookColorSpaceMenu(lpparam.classLoader)
             hookColorSpaceSelection(lpparam.classLoader)
+            hookSessionColorSpace(lpparam.classLoader)
             return
         }
 
@@ -362,6 +377,104 @@ class Hook : IXposedHookLoadPackage {
             Log.i(TAG, "hook installed: pick flag ${SETTINGS_MODEL_CLASS}.F")
         } catch (t: Throwable) {
             Log.e(TAG, "pick flag failed", t)
+        }
+    }
+
+    // Pick captured at session start; null until the first n2 runs (or if
+    // reflection failed) = leave the session unset = today's behavior.
+    @Volatile
+    private var pendingPick: Any? = null
+
+    // The app's own session path never carries the menu pick (its profile
+    // argument is a ColorSpaceTag when: Rec.709 / BT.2020-HLG only), which
+    // is why createStream always logged colorSpace -1. So the pick is read
+    // from settings/f->q at n2 (session start, before createCaptureSession)
+    // and applied to the SessionConfiguration right before the framework
+    // sees it. Rec.709 stays unset: the serverside converter rejects
+    // Named.BT709 and fails the session (see colorSpaceProfiles comment).
+    private fun hookSessionColorSpace(classLoader: ClassLoader) {
+        val profile = try {
+            // initialize = true so the enum <clinit> has run (see menu hook).
+            Class.forName(MENU_PROFILE_CLASS, true, classLoader)
+        } catch (t: Throwable) {
+            Log.e(TAG, "session color space: ColorSpaceProfile missing", t)
+            return
+        }
+        fun constant(name: String): Any? = try {
+            profile.getDeclaredField(name).let { it.isAccessible = true; it.get(null) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "session color space: $name constant missing", t)
+            null
+        }
+        val rec709 = constant("w")
+        val srgb = constant("x")
+        val p3 = constant("y")
+        if (rec709 == null || srgb == null || p3 == null) return
+
+        try {
+            val model = XposedHelpers.findClass(CAMERA_MODEL_CLASS, classLoader)
+            val capture = object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    pendingPick = try {
+                        val settings = XposedHelpers.getObjectField(
+                            param.thisObject, SETTINGS_INSTANCE_FIELD)
+                        val holder = XposedHelpers.getObjectField(settings, PICK_FLOW_FIELD)
+                        val flow = XposedHelpers.getObjectField(holder, FLOW_VALUE_FIELD)
+                        XposedHelpers.callMethod(flow, "getValue")
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "pick capture failed", t)
+                        null
+                    }
+                }
+            }
+            var hooked = 0
+            for (m in model.declaredMethods) {
+                if (m.name != SESSION_START_METHOD) continue
+                XposedBridge.hookMethod(m, capture)
+                hooked++
+            }
+            if (hooked == 0) {
+                Log.e(TAG, "no $SESSION_START_METHOD; the pick is never captured")
+            } else {
+                Log.i(TAG, "hook installed: pick capture " +
+                    "$CAMERA_MODEL_CLASS.$SESSION_START_METHOD ($hooked)")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "pick capture hook failed", t)
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                SESSION_CAPTURE_CLASS, null, "createCaptureSession",
+                SessionConfiguration::class.java,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val sc = param.args?.getOrNull(0) as? SessionConfiguration ?: return
+                        val pick = pendingPick
+                        try {
+                            // Clear first: a reused config must not keep a
+                            // previous pick once the pick is Rec.709 again.
+                            sc.clearColorSpace()
+                            when (pick) {
+                                srgb -> sc.setColorSpace(ColorSpace.Named.SRGB)
+                                p3 -> sc.setColorSpace(ColorSpace.Named.DISPLAY_P3)
+                            }
+                            val applied = when (pick) {
+                                srgb -> "SRGB pick=sRGB"
+                                p3 -> "DISPLAY_P3 pick=P3 D65"
+                                rec709 -> "unset pick=Rec.709"
+                                null -> "unset pick=none"
+                                else -> "unset pick=$pick"
+                            }
+                            Log.i(TAG, "applyColorSpace $applied")
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "applyColorSpace failed", t)
+                        }
+                    }
+                })
+            Log.i(TAG, "hook installed: session $SESSION_CAPTURE_CLASS.createCaptureSession")
+        } catch (t: Throwable) {
+            Log.e(TAG, "session color space hook failed", t)
         }
     }
 
