@@ -412,15 +412,16 @@ class Hook : IXposedHookLoadPackage {
         if (rec709 == null || srgb == null || p3 == null) return
 
         try {
-            val model = XposedHelpers.findClass(CAMERA_MODEL_CLASS, classLoader)
+            // Plain reflection: the compile-time Xposed stub exposes no
+            // findClass/getObjectField/callMethod (see hookByReflection).
+            val model = Class.forName(CAMERA_MODEL_CLASS, false, classLoader)
             val capture = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     pendingPick = try {
-                        val settings = XposedHelpers.getObjectField(
-                            param.thisObject, SETTINGS_INSTANCE_FIELD)
-                        val holder = XposedHelpers.getObjectField(settings, PICK_FLOW_FIELD)
-                        val flow = XposedHelpers.getObjectField(holder, FLOW_VALUE_FIELD)
-                        XposedHelpers.callMethod(flow, "getValue")
+                        val settings = readField(param.thisObject, SETTINGS_INSTANCE_FIELD)
+                        val holder = readField(settings, PICK_FLOW_FIELD)
+                        val flow = readField(holder, FLOW_VALUE_FIELD)
+                        flow.javaClass.getMethod("getValue").invoke(flow)
                     } catch (t: Throwable) {
                         Log.e(TAG, "pick capture failed", t)
                         null
@@ -501,10 +502,26 @@ class Hook : IXposedHookLoadPackage {
         }
     }
 
+    // XposedHelpers.getObjectField equivalent: the compile-time stub does
+    // not expose it, and the fields read here (g->h, settings/f->q, pl5->f)
+    // sit at the top of their classes — but walk anyway, one line.
+    private fun readField(target: Any?, name: String): Any? {
+        var cls: Class<*>? = target?.javaClass
+        while (cls != null) {
+            try {
+                val field = cls.getDeclaredField(name)
+                field.isAccessible = true
+                return field.get(target)
+            } catch (_: NoSuchFieldException) {
+                cls = cls.superclass
+            }
+        }
+        throw NoSuchFieldException("${target?.javaClass?.name}.$name")
+    }
+
     // getName() lives on the hidden CameraMetadata.Key base, so it is
     // invoked reflectively instead of typed against the SDK stubs.
-    private fun keyName(param: XC_MethodHook.MethodHookParam): String? {
-        return try {
+    private fun keyName(param: XC_MethodHook.MethodHookParam): String? {        return try {
             val key = param.args?.getOrNull(0) ?: return null
             key.javaClass.getMethod("getName").invoke(key) as? String
         } catch (t: Throwable) {
