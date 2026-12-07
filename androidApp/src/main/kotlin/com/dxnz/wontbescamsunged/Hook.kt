@@ -11,6 +11,7 @@ import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.util.Log
 import android.util.Size
 import android.view.Surface
@@ -410,7 +411,13 @@ class Hook : IXposedHookLoadPackage {
     // stream config — d94.f (recorder.a, which extends uy) -> uy.a (oa6) ->
     // oa6.g (ArrayList of km7) -> [0] -> km7.o — the exact objects d94.run
     // itself reads before it chooses color-standard/color-transfer.
-    private val encoderProfile = ThreadLocal<Any?>()
+    // Sticky, not a ThreadLocal: MediaMuxer.addTrack runs on another thread
+    // after d94.run returns, so a cleared value would leave the MP4 colr box
+    // calling an sRGB recording SMPTE2084 — AOSP ColorUtils maps
+    // TransferSRGB to ISO 13, and no color-transfer value yields ISO 10.
+    // Re-set on every d94.run, so a stale pick never outlives one setup.
+    @Volatile
+    private var encoderPick: Any? = null
 
     private fun hookEncoderColorTransfer(classLoader: ClassLoader) {
         val srgb = try {
@@ -436,12 +443,7 @@ class Hook : IXposedHookLoadPackage {
         try {
             XposedBridge.hookMethod(run, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    encoderProfile.set(profileOfEncoderConfig(param.thisObject))
-                }
-                // Xposed runs this on every exit, throw included; clear so a
-                // later setInteger on the same thread never inherits the pick.
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    encoderProfile.set(null)
+                    encoderPick = profileOfEncoderConfig(param.thisObject)
                 }
             })
             Log.i(TAG, "hook installed: encoder tag $ENCODER_FORMAT_CLASS.run")
@@ -457,7 +459,7 @@ class Hook : IXposedHookLoadPackage {
             XposedBridge.hookMethod(setInteger, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (param.args?.getOrNull(0) != COLOR_TRANSFER_KEY) return
-                    if (encoderProfile.get() !== srgb) return
+                    if (encoderPick !== srgb) return
                     Log.i(TAG, "encoder tag: color-transfer -> 2 (sRGB)")
                     param.args[1] = 2
                 }
@@ -465,6 +467,40 @@ class Hook : IXposedHookLoadPackage {
             Log.i(TAG, "hook installed: encoder tag MediaFormat.setInteger")
         } catch (t: Throwable) {
             Log.e(TAG, "encoder tag setInteger hook failed", t)
+        }
+        // The encoder must keep color-transfer=2 so the VUI says sRGB, but
+        // AOSP's ColorUtils turns TransferSRGB into ISO 13 (SMPTE2084) for
+        // the colr box and cannot emit ISO 10 at all. Drop the key from the
+        // muxer's track format instead: the box then reads transfer=2
+        // (unspecified) and players fall back to the VUI.
+        try {
+            val addTrack = MediaMuxer::class.java.getDeclaredMethod(
+                "addTrack", MediaFormat::class.java)
+            XposedBridge.hookMethod(addTrack, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (encoderPick !== srgb) return
+                    val format = param.args?.getOrNull(0) as? MediaFormat ?: return
+                    Log.i(TAG, "muxer addTrack: $format")
+                    dropColorTransfer(format)
+                }
+            })
+            Log.i(TAG, "hook installed: encoder tag MediaMuxer.addTrack")
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder tag muxer hook failed", t)
+        }
+    }
+
+    // MediaFormat has no remove(); its private mMap is a plain HashMap.
+    // A failure here only leaves today's wrong colr tag, never a bad file.
+    private fun dropColorTransfer(format: MediaFormat) {
+        try {
+            val field: Field = MediaFormat::class.java.getDeclaredField("mMap")
+            field.isAccessible = true
+            val dropped = (field.get(format) as? MutableMap<String, Any?>)
+                ?.remove(COLOR_TRANSFER_KEY)
+            Log.i(TAG, "muxer addTrack: dropped $COLOR_TRANSFER_KEY=$dropped")
+        } catch (t: Throwable) {
+            Log.w(TAG, "muxer addTrack: cannot drop $COLOR_TRANSFER_KEY", t)
         }
     }
 
