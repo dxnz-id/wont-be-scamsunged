@@ -448,24 +448,23 @@ object RecordInterpose {
     private fun eglFail(step: String): IllegalStateException =
         IllegalStateException("$step failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
 
-    // Placeholders calibrated in Task 6 (BT.709 matrix, P3 primaries); the
-    // decode stays generic so Rec.2020/HLG only changes constants + uMode.
+    // Calibrated shader: BT.709 decode present; k709ToP3 = linear 709→P3 D65; sRGB curve output for uMode 1/2.
     // val, not const: trimIndent() is not a compile-time constant.
     private val FRAGMENT_SHADER = """
         #version 300 es
         #extension GL_OES_EGL_image_external_essl3 : require
-        precision mediump float;
+        precision highp float;
         uniform samplerExternalOES uTex;
-        uniform int uMode;            // 0 = passthrough (identity), 1 = sRGB encode, 2 = P3 encode
+        uniform int uMode;            // 0 = passthrough; 1 = BT.709 decode + sRGB encode; 2 = BT.709 decode + 709->P3 D65 + sRGB encode
         in vec2 vTexCoord;
         out vec4 fragColor;
-        const mat3 k709ToRgb = mat3(1.0, 0.0, 0.0,   0.0, 1.0, 0.0,   0.0, 0.0, 1.0); // placeholder: BT.709 luma coeffs as rows, calibrated in Task 6
+        const mat3 k709ToP3 = mat3(0.8225928, 0.0331941, 0.0170827,   0.1775504, 0.9668058, 0.0723958,   0.0, 0.0, 0.9105215); // GLSL mat3 constructors are COLUMN-major: pass columns, i.e. M * v computes the row-major 709->P3 product.
+        vec3 decode709(vec3 c) { return mix(c / 4.5, pow((c + 0.099) / 1.099, vec3(1.0 / 0.45)), step(0.081, c)); }
         vec3 encodeSrgb(vec3 c) { return mix(12.92 * c, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
-        vec3 encodeP3(vec3 c) { return encodeSrgb(c); } // placeholder: P3 primaries matrix calibrated in Task 6
         void main() {
-            vec3 yuv = texture(uTex, vTexCoord).rgb;
-            vec3 rgb = clamp(k709ToRgb * yuv, 0.0, 1.0);
-            fragColor = vec4(uMode == 0 ? rgb : (uMode == 1 ? encodeSrgb(rgb) : encodeP3(rgb)), 1.0);
+            vec3 rgb = clamp(texture(uTex, vTexCoord).rgb, 0.0, 1.0);
+            vec3 lin = decode709(rgb);
+            fragColor = vec4(uMode == 0 ? rgb : (uMode == 1 ? encodeSrgb(lin) : encodeSrgb(k709ToP3 * lin)), 1.0);
         }
     """.trimIndent()
 
