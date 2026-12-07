@@ -27,11 +27,6 @@ object RecordInterpose {
 
     private const val TAG = "WontBeScamsunged"
 
-    // Task 6 flips this for the identity on-device test build: every pick
-    // runs uMode=0 passthrough so transport (ST → shader → encoder) can be
-    // measured against a Rec.709 control clip before conversion is enabled.
-    const val FORCE_IDENTITY = true
-
     // uMode for the shader: 0 = identity passthrough, 1 = sRGB encode,
     // 2 = P3 encode. Set per interposed session by the hook (the menu pick);
     // 0 until then, so a forgotten write degrades to passthrough, never to a
@@ -317,7 +312,7 @@ object RecordInterpose {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureName)
             GLES20.glUniform1i(uTexLoc, 0)
-            GLES20.glUniform1i(uModeLoc, if (FORCE_IDENTITY) 0 else mode)
+            GLES20.glUniform1i(uModeLoc, mode)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             // The encoder consumes the SurfaceTexture's timestamp — A/V sync
             // rides on this call (verify on device in Task 6).
