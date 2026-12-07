@@ -10,6 +10,7 @@ import android.hardware.camera2.params.ColorSpaceProfiles
 import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.media.MediaFormat
 import android.util.Log
 import android.util.Size
 import android.view.Surface
@@ -92,6 +93,13 @@ class Hook : IXposedHookLoadPackage {
         const val PICK_FLOW_FIELD = "q"
         const val FLOW_VALUE_FIELD = "f"
         const val SESSION_CAPTURE_CLASS = "android.hardware.camera2.impl.CameraDeviceImpl"
+        // Recorded-file color tag: d94.run is the recorder's MediaFormat
+        // builder (mime/color-format/color-standard/color-transfer/color-range);
+        // color-transfer is the one key ColorUtils turns into both the MP4 colr
+        // box and the H.264 VUI. shortcut: both names pin this app build —
+        // re-derive from the dex after a Blackmagic update.
+        const val ENCODER_FORMAT_CLASS = "d94"
+        const val COLOR_TRANSFER_KEY = "color-transfer"
         val FLAG_CANDIDATES = listOf(
             "CROSS_WINDOW_BLUR_SUPPORTED",
             "GPU_BLUR_SUPPORTED",
@@ -129,6 +137,7 @@ class Hook : IXposedHookLoadPackage {
             hookColorSpaceMenu(lpparam.classLoader)
             hookColorSpaceSelection(lpparam.classLoader)
             hookSessionColorSpace(lpparam.classLoader)
+            hookEncoderColorTransfer(lpparam.classLoader)
             return
         }
 
@@ -383,6 +392,92 @@ class Hook : IXposedHookLoadPackage {
         } catch (t: Throwable) {
             Log.e(TAG, "pick flag failed", t)
         }
+    }
+
+    // Recorded-file color tag (investigation a). The recorder's transfer enum
+    // has no sRGB member — VideoColorTransfer is DEFAULT/SDR_VIDEO/LINEAR/HLG/
+    // ST2084, codes 0/3/1/7/6 — so a sRGB pick still writes color-transfer=3
+    // (SMPTE170M), which ColorUtils turns into BOTH the MP4 colr box and the
+    // H.264 VUI. Rewrite it to 2 (sRGB) only while the recorder's own format
+    // builder is on the stack and only when the pick it read is sRGB; Rec.709
+    // and P3 picks, plus every other setInteger caller, keep today's tag, so
+    // a miss degrades to exactly the current behaviour (failure contract).
+    //
+    // d94.run configures the encoder ~500 ms BEFORE createCaptureSession
+    // (dump-1627.log: raw.color.transfer at 16:30:40.206, `interpose pick=`
+    // at 16:30:40.706), so pendingPick and RecordInterpose.mode are still
+    // null at that point. The pick is therefore read from the recorder's own
+    // stream config — d94.f (recorder.a, which extends uy) -> uy.a (oa6) ->
+    // oa6.g (ArrayList of km7) -> [0] -> km7.o — the exact objects d94.run
+    // itself reads before it chooses color-standard/color-transfer.
+    private val encoderProfile = ThreadLocal<Any?>()
+
+    private fun hookEncoderColorTransfer(classLoader: ClassLoader) {
+        val srgb = try {
+            // initialize = true so the enum <clinit> has run (see menu hook).
+            Class.forName(MENU_PROFILE_CLASS, true, classLoader)
+                .getDeclaredField("x").let { it.isAccessible = true; it.get(null) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder tag: sRGB constant missing", t)
+            return
+        }
+        // shortcut: class + method name pinned to Blackmagic 3.5.1.0044.
+        val run = try {
+            Class.forName(ENCODER_FORMAT_CLASS, false, classLoader)
+                .declaredMethods.firstOrNull { it.name == "run" && it.parameterTypes.isEmpty() }
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder tag: $ENCODER_FORMAT_CLASS missing", t)
+            return
+        }
+        if (run == null) {
+            Log.e(TAG, "encoder tag: $ENCODER_FORMAT_CLASS.run missing")
+            return
+        }
+        try {
+            XposedBridge.hookMethod(run, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    encoderProfile.set(profileOfEncoderConfig(param.thisObject))
+                }
+                // Xposed runs this on every exit, throw included; clear so a
+                // later setInteger on the same thread never inherits the pick.
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    encoderProfile.set(null)
+                }
+            })
+            Log.i(TAG, "hook installed: encoder tag $ENCODER_FORMAT_CLASS.run")
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder tag hook failed", t)
+            return
+        }
+        try {
+            // Resolve the Method ourselves and hookMethod it: that is the
+            // shape hookProfileAccessors already proves against the stub.
+            val setInteger = MediaFormat::class.java.getDeclaredMethod(
+                "setInteger", String::class.java, Int::class.javaPrimitiveType!!)
+            XposedBridge.hookMethod(setInteger, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (param.args?.getOrNull(0) != COLOR_TRANSFER_KEY) return
+                    if (encoderProfile.get() !== srgb) return
+                    Log.i(TAG, "encoder tag: color-transfer -> 2 (sRGB)")
+                    param.args[1] = 2
+                }
+            })
+            Log.i(TAG, "hook installed: encoder tag MediaFormat.setInteger")
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder tag setInteger hook failed", t)
+        }
+    }
+
+    // readField walks superclasses, so `.a` resolves on uy even though the
+    // object is a recorder.a; index 0 is the stream d94.run itself takes.
+    // Any failure returns null = no rewrite = today's tag.
+    private fun profileOfEncoderConfig(target: Any?): Any? = try {
+        val recorder = readField(target, "f")
+        val streams = readField(readField(recorder, "a"), "g") as? List<*>
+        streams?.getOrNull(0)?.let { readField(it, "o") }
+    } catch (t: Throwable) {
+        Log.w(TAG, "encoder tag: pick read failed: $t")
+        null
     }
 
     // Pick captured at session start; null until the first n2 runs (or if

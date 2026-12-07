@@ -156,6 +156,12 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'gl window: query failed' RecordInterpose.kt || fail "non-fatal query fallback missing"
   grep -q 'configuredW' RecordInterpose.kt || fail "configured size fallback missing"
   grep -q 'blocked auto Rec.709 write' Hook.kt || fail "guard log missing"
+  # Encoder color tag: an obfuscated name here fails silently — the hook
+  # never matches and every file keeps color-transfer=3 (SMPTE170M).
+  grep -q 'hookEncoderColorTransfer' Hook.kt || fail "encoder tag hook not registered"
+  grep -q 'const val ENCODER_FORMAT_CLASS = "d94"' Hook.kt || fail "encoder format class (d94) missing"
+  grep -q 'const val COLOR_TRANSFER_KEY = "color-transfer"' Hook.kt || fail "color-transfer key missing"
+  grep -q 'param.args\[1\] = 2' Hook.kt || fail "sRGB transfer code (2) not written"
 )
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
