@@ -240,7 +240,6 @@ class MainActivity : Activity() {
         // kecepatan baca sensor — dan gambarnya tidak relevan karena kita hanya
         // menghitung frame, tidak pernah melihat isinya.
         val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val manualExp = ch.get(CameraCharacteristics.LENS_INFO_MANUAL_EXPOSURE_AVAILABLE)
 
         log("")
         log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
@@ -340,7 +339,7 @@ class MainActivity : Activity() {
                                 } else {
                                     "targetFps=${bestFps?.lower}-${bestFps?.upper}"
                                 }
-                                log("  repeating jalan, mode=$mode, manualExposure=$manualExp, " +
+                                log("  repeating jalan, mode=$mode, " +
                                         "durasi ${seconds}s (tanpa tulis disk)")
                                 handler.postDelayed({ stop("batas waktu") }, seconds * 1000)
                                 // Tanpa detak ini layar diam penuh dan terlihat macet.
