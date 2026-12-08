@@ -24,7 +24,9 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
 import android.view.Surface
+import android.view.View
 import android.view.WindowManager
+import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,8 +49,11 @@ class MainActivity : Activity() {
 
     private val sb = StringBuilder()
     private lateinit var tv: TextView
+    private lateinit var scroll: ScrollView
     private lateinit var handler: Handler
     private var thread: HandlerThread? = null
+    private var persisted = false
+    private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +63,14 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setPadding(24, 24, 24, 24)
         }
-        setContentView(tv)
+        // Seperti Termux: teks bertambah ke bawah dan tampilan selalu menempel
+        // di baris terakhir. Tanpa ini TextView biasa menampilkan bagian atas,
+        // sehingga progres tidak pernah terlihat.
+        scroll = ScrollView(this).apply {
+            addView(tv)
+            isFillViewport = true
+        }
+        setContentView(scroll)
         thread = HandlerThread("probe").also { it.start() }
         handler = Handler(thread!!.looper)
 
@@ -75,6 +87,7 @@ class MainActivity : Activity() {
     }
 
     private fun runAll(hasCameraPermission: Boolean) {
+        started = true
         log("=== RAW PROBE ===")
         log("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         log("camera permission=$hasCameraPermission")
@@ -190,7 +203,11 @@ class MainActivity : Activity() {
         }
         val size = sizes.maxByOrNull { it.width.toLong() * it.height }!!
         val fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-        val bestFps = fpsRanges?.maxByOrNull { it.upper }
+        // Utamakan range tetap 30-30: pertanyaannya apakah pipeline RAW sanggup
+        // 30 fps, bukan berapa fps yang dipilih AE (run 1: AE memilih 18.3 fps
+        // pada range 8-30, dan itu belum menjawab batas atasnya).
+        val bestFps = fpsRanges?.firstOrNull { it.lower == 30 && it.upper == 30 }
+            ?: fpsRanges?.maxByOrNull { it.upper }
 
         log("")
         log("== 2. RAW tahan-60-detik: kamera=$id ${size.width}x${size.height} ==")
@@ -285,6 +302,16 @@ class MainActivity : Activity() {
                                 log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
                                         "durasi ${RAW_SECONDS}s (tanpa tulis disk)")
                                 handler.postDelayed({ stop("batas waktu") }, RAW_SECONDS * 1000)
+                                // Tanpa detak ini layar diam 60 detik penuh dan terlihat macet.
+                                for (ke in 1..5) {
+                                    handler.postDelayed({
+                                        if (!stopped) {
+                                            val secs = (System.nanoTime() - startNs) / 1e9
+                                            val fps = if (secs > 0) f(halFrames / secs) else "?"
+                                            log("  ... ${ke * 10}s  HAL=$halFrames frame  $fps fps")
+                                        }
+                                    }, ke * 10_000L)
+                                }
                             }
 
                             override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -305,7 +332,15 @@ class MainActivity : Activity() {
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    log("  openCamera error=$error  (kemungkinan kamera sedang dipakai aplikasi lain)")
+                    val why = when (error) {
+                        1 -> "ERROR_CAMERA_IN_USE — kamera dipakai aplikasi lain"
+                        2 -> "ERROR_MAX_CAMERAS_IN_USE — kuota kamera penuh"
+                        3 -> "ERROR_CAMERA_DISABLED — dinonaktifkan kebijakan (aplikasi di latar belakang / sakelar privasi)"
+                        4 -> "ERROR_CAMERA_DEVICE — perangkat kamera mengalami kegagalan fatal"
+                        5 -> "ERROR_CAMERA_SERVICE — layanan kamera mati"
+                        else -> "kode tidak dikenal"
+                    }
+                    log("  openCamera error=$error ($why)")
                     stop("buka kamera gagal")
                 }
             }, handler)
@@ -321,7 +356,10 @@ class MainActivity : Activity() {
         log("")
         log("== 4. Bandwidth RAM (CPU memcpy) ==")
         try {
-            val n = 128 * 1024 * 1024
+            // 128MB memicu OOM: heap default 256MB dan setelah tes RAW tersisa
+            // sekitar 125MB. 32MB tetap jauh melebihi L3, jadi angkanya tetap
+            // DRAM, bukan cache.
+            val n = 32 * 1024 * 1024
             val a = ByteArray(n)
             val b = ByteArray(n)
             repeat(4) { System.arraycopy(a, 0, b, 0, n) } // hangatkan page fault
@@ -357,13 +395,39 @@ class MainActivity : Activity() {
     private fun log(line: String) {
         sb.append(line).append('\n')
         Log.i(TAG, line)
-        runOnUiThread { tv.text = sb.toString() }
+        render()
     }
 
     private fun finishUp() {
+        if (persisted) return
+        persisted = true
         val saved = save(sb.toString())
         Log.i(TAG, "SAVED $saved")
-        runOnUiThread { tv.text = sb.toString() + "\n---\ntersimpan: $saved" }
+        render("\n---\ntersimpan: $saved")
+    }
+
+    /** Gambar ulang lalu selipkan ke baris terakhir, seperti terminal. */
+    private fun render(extra: String = "") {
+        runOnUiThread {
+            tv.text = sb.toString() + extra
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    /**
+     * Menyimpan apa adanya kalau pengguna menutup aplikasi sebelum tes selesai —
+     * tanpa ini, menutup di tengah jalan berarti kehilangan seluruh hasil.
+     *
+     * `started` menahan simpanan saat dialog izin: PermissionController tampil
+     * sebagai aktivitas di atas, sehingga onStop terpicu sebelum runAll().
+     * Tanpa penjaga itu, file kosong tersimpan lebih dulu dan hasil aslinya
+     * tidak pernah ikut tertulis.
+     */
+    override fun onStop() {
+        super.onStop()
+        if (!started || persisted) return
+        log("  CATATAN: aplikasi masuk latar belakang — Android akan mematikan kameranya")
+        finishUp()
     }
 
     private fun save(text: String): String {
