@@ -99,7 +99,11 @@ class MainActivity : Activity() {
         step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
-            val rawIds = rawCameras()
+            // Run 4 hanya menguji kamera utama: pertanyaannya apakah AE memilih
+            // ~30 fps pada cahaya terang, atau tetap ~18 fps. Rantainya tetap
+            // dipertahankan supaya menguji semua kamera lagi nanti tidak perlu
+            // mengubah kode — cukup ganti take(1).
+            val rawIds = rawCameras().take(1)
             if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
 
             // Berantai, bukan hanya kamera pertama: butir 1 menanyakan laju RAW
@@ -227,11 +231,11 @@ class MainActivity : Activity() {
         }
         val size = sizes.maxByOrNull { it.width.toLong() * it.height }!!
         val fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-        // Utamakan range tetap 30-30: pertanyaannya apakah pipeline RAW sanggup
-        // 30 fps, bukan berapa fps yang dipilih AE (run 1: AE memilih 18.3 fps
-        // pada range 8-30, dan itu belum menjawab batas atasnya).
-        val bestFps = fpsRanges?.firstOrNull { it.lower == 30 && it.upper == 30 }
-            ?: fpsRanges?.maxByOrNull { it.upper }
+        // Run 4: kembali ke range longgar, persis kondisi run 1 (yang memilih
+        // 8-30). Pertanyaannya apakah AE memilih ~30 fps pada cahaya terang di
+        // kamera utama, atau tetap ~18 fps — itu yang membedakan batas keras
+        // sensor dengan efek cahaya kurang terang.
+        val bestFps = fpsRanges?.maxByOrNull { it.upper }
 
         log("")
         log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
