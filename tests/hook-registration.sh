@@ -163,15 +163,16 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'const val COLOR_TRANSFER_KEY = "color-transfer"' Hook.kt || fail "color-transfer key missing"
   grep -q 'param.args\[1\] = 2' Hook.kt || fail "sRGB transfer code (2) not written"
   # The colr box cannot carry ISO 10 (AOSP maps TransferSRGB to 13), so the
-  # codec output format answers 0 (unspecified) instead — only after the
-  # encoder has consumed 2, which is what fixes the VUI.
-  grep -q 'param.args\[1\] = 0' Hook.kt || fail "colr relax code (0) not written"
+  # codec output format answers 0 (unspecified) instead — after the encoder
+  # has consumed 2, which is what fixes the VUI.
+  grep -q 'COLOR_TRANSFER_KEY, 0' Hook.kt || fail "colr relax code (0) not written"
   grep -q 'getOutputFormat' Hook.kt || fail "codec output hook missing"
   grep -q 'onOutputFormatChanged' Hook.kt || fail "codec callback hook missing"
   grep -q 'private var encoderPick' Hook.kt || fail "sticky encoder pick missing"
-  # The rewrite to 2 stays confined to d94.run: outside it the output format
-  # must not be turned back into 2, or the box returns to ISO 13.
-  grep -q 'encoderProfile = ThreadLocal' Hook.kt || fail "d94.run confinement missing"
+  # The rewrite to 2 is confined to d94.run. Relaxing it outside instead
+  # zeroed the encoder's own format — ti2.m0 propagates the key from a pool
+  # thread — and the VUI fell back to bt709 on clip C043.
+  grep -q 'encoderProfile.get() !== srgb' Hook.kt || fail "rewrite not confined to d94.run"
   grep -q 'encoderProfile.set(null)' Hook.kt || fail "d94.run confinement not cleared"
   ! grep -q 'MediaMuxer::class' Hook.kt || fail "dead MediaMuxer hook still present"
 )

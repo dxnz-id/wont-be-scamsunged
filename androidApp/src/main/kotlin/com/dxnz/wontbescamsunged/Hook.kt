@@ -478,25 +478,13 @@ class Hook : IXposedHookLoadPackage {
             XposedBridge.hookMethod(setInteger, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (param.args?.getOrNull(0) != COLOR_TRANSFER_KEY) return
-                    if (encoderPick !== srgb) return
-                    if (encoderProfile.get() != null) {
-                        // Encoder input: the VUI reads this, and 2 is the only
-                        // value that makes it say sRGB.
-                        Log.i(TAG, "encoder tag: color-transfer -> 2 (sRGB)")
-                        param.args[1] = 2
-                    } else {
-                        // Everything the recorder writes once d94.run is off
-                        // the stack — the codec output format and anything
-                        // copied from it. Answer 0 (TransferUnspecified): AOSP
-                        // maps TransferSRGB to ISO 13 and cannot emit ISO 10,
-                        // so the colr box must not claim sRGB itself.
-                        Log.i(TAG, "encoder tag: color-transfer -> 0 (${
-                            Throwable().stackTrace.take(6).joinToString(" <- ") {
-                                "${it.className.substringAfterLast('.')}.${it.methodName}"
-                            }
-                        })")
-                        param.args[1] = 0
-                    }
+                    if (encoderProfile.get() !== srgb) return
+                    // Encoder input only. Anything written once d94.run is off
+                    // the stack is left alone: ti2.m0 propagates this key into
+                    // the encoder's own format from a pool thread, and
+                    // zeroing it there took the VUI back to bt709 (clip C043).
+                    Log.i(TAG, "encoder tag: color-transfer -> 2 (sRGB)")
+                    param.args[1] = 2
                 }
             })
             Log.i(TAG, "hook installed: encoder tag MediaFormat.setInteger")
@@ -562,7 +550,9 @@ class Hook : IXposedHookLoadPackage {
         if (format == null || encoderPick !== srgb) return
         try {
             if (!format.containsKey(COLOR_TRANSFER_KEY)) return
+            val old = try { format.getInteger(COLOR_TRANSFER_KEY) } catch (t: Throwable) { -1 }
             format.setInteger(COLOR_TRANSFER_KEY, 0)
+            Log.i(TAG, "encoder tag: output color-transfer $old -> 0")
         } catch (t: Throwable) {
             Log.w(TAG, "encoder tag: output format relax failed", t)
         }
