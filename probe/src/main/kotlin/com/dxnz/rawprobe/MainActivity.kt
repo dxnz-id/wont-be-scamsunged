@@ -99,11 +99,10 @@ class MainActivity : Activity() {
         step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
-            // Run 4 hanya menguji kamera utama: pertanyaannya apakah AE memilih
-            // ~30 fps pada cahaya terang, atau tetap ~18 fps. Rantainya tetap
-            // dipertahankan supaya menguji semua kamera lagi nanti tidak perlu
-            // mengubah kode — cukup ganti take(1).
-            val rawIds = rawCameras().take(1)
+            // Semua kamera, bukan hanya yang pertama: butir 1 menanyakan laju
+            // RAW per kamera, dan angka lama dari metode AE tidak bisa
+            // dipercaya — kamera 1 berubah 4× antar run dalam kondisi sama.
+            val rawIds = rawCameras()
             if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
 
             // Berantai, bukan hanya kamera pertama: butir 1 menanyakan laju RAW
@@ -245,7 +244,10 @@ class MainActivity : Activity() {
         log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
         log("  AE fps range tersedia=${fpsRanges?.joinToString { "${it.lower}-${it.upper}" }}")
 
-        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 2)
+        // 4 buffer, bukan 2: dengan 2, HAL bisa berhenti menulis kalau kita
+        // lambat mengembalikan buffer, sehingga 16.1 fps bisa jadi batas kita
+        // dan bukan batas sensor. Naik ke 4 memisahkan dua kemungkinan itu.
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 4)
         var consumed = 0
         var starved = 0
         reader.setOnImageAvailableListener({ r ->
