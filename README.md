@@ -62,7 +62,7 @@ Blur is not guaranteed on every One UI build — the hook only forces the flags 
 ### Record behavior
 
 - Selecting Rec.709 leaves recording untouched; selecting sRGB or P3 D65 converts the recorded pixels through the module's GL path.
-- The `colr` tag stays `bt709` on every clip — it is a gamma/primaries label, not proof that pixels were converted. Check the frames, not the tag.
+- On an sRGB pick the `colr` tag reads `iec61966-2-1` (ISO 13) and the HEVC VUI says sRGB; Rec.709 picks still read `bt709`. The tag is a label, not proof the pixels were converted — check the frames.
 - If the recording output cannot be identified or swapped, the hook logs `interpose skip: <reason>` and falls back to the untouched Rec.709 path, so a failed interposition never produces a black or broken clip.
 - Known watch item: the preview may show a color shift when sRGB / P3 D65 is selected; recording is the path this conversion targets.
 - Look for `interpose pick=`, `interpose skip:` and `session output:` in the `WontBeScamsunged` logcat lines when checking a session.

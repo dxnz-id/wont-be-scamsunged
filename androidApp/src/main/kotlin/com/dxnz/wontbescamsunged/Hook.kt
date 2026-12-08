@@ -10,7 +10,6 @@ import android.hardware.camera2.params.ColorSpaceProfiles
 import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
-import android.media.MediaCodec
 import android.media.MediaFormat
 import android.util.Log
 import android.util.Size
@@ -411,24 +410,13 @@ class Hook : IXposedHookLoadPackage {
     // stream config — d94.f (recorder.a, which extends uy) -> uy.a (oa6) ->
     // oa6.g (ArrayList of km7) -> [0] -> km7.o — the exact objects d94.run
     // itself reads before it chooses color-standard/color-transfer.
-    // The output side runs on another thread, long after d94.run returned, so
-    // the pick must outlive the builder: onOutputFormatChanged and
-    // getOutputFormat both read it. Re-set on every d94.run, never cleared, so
-    // it never outlives one encoder setup.
-    @Volatile
-    private var encoderPick: Any? = null
-
     // Non-null only while d94.run itself is on the stack (set in
     // beforeHookedMethod, cleared in afterHookedMethod). That is what keeps
-    // the rewrite to 2 confined to the encoder's input format: the codec's
-    // output format reaches setInteger too, and rewriting that one would put
-    // the MP4 colr box back to ISO 13.
+    // the rewrite to 2 confined to the encoder's input format: ti2.m0 also
+    // writes this key into the encoder's own format from a pool thread, where
+    // the ThreadLocal is always null, and touching it there took the VUI back
+    // to bt709 (clip C043).
     private val encoderProfile = ThreadLocal<Any?>()
-
-    // Callback classes already hooked: setCallback can be called more than
-    // once per codec, and a second hook would relax and log the same format
-    // twice. Only ever read from the setCallback hook itself.
-    private val hookedOutputCallbacks = mutableSetOf<Class<*>>()
 
     private fun hookEncoderColorTransfer(classLoader: ClassLoader) {
         val srgb = try {
@@ -454,9 +442,7 @@ class Hook : IXposedHookLoadPackage {
         try {
             XposedBridge.hookMethod(run, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    val pick = profileOfEncoderConfig(param.thisObject)
-                    encoderPick = pick
-                    encoderProfile.set(pick)
+                    encoderProfile.set(profileOfEncoderConfig(param.thisObject))
                 }
                 // Xposed runs this on every exit, throw included; clear so a
                 // later setInteger on any other MediaFormat — the codec's
@@ -490,71 +476,6 @@ class Hook : IXposedHookLoadPackage {
             Log.i(TAG, "hook installed: encoder tag MediaFormat.setInteger")
         } catch (t: Throwable) {
             Log.e(TAG, "encoder tag setInteger hook failed", t)
-        }
-        // The muxer's track format is the codec output format — only that one
-        // carries csd-0 — and the app never calls MediaMuxer.addTrack (that
-        // class appears in none of its dex files). Relax color-transfer on
-        // both ways the app can receive that format, so the colr box records
-        // unspecified instead of SMPTE2084 while the VUI, fixed at configure
-        // time, keeps saying sRGB.
-        try {
-            val outputs = MediaCodec::class.java.declaredMethods
-                .filter { it.name == "getOutputFormat" }
-            outputs.forEach { m ->
-                XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        relaxOutputFormat(param.result as? MediaFormat, srgb)
-                    }
-                })
-            }
-            val callbacks = MediaCodec::class.java.declaredMethods
-                .filter { it.name == "setCallback" }
-            callbacks.forEach { m ->
-                XposedBridge.hookMethod(m, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        // Never throw into the app's setCallback: a broken
-                        // hook here would have to fail closed, not fail the
-                        // recording.
-                        try {
-                            val cb = param.args?.getOrNull(0) as? MediaCodec.Callback ?: return
-                            if (!hookedOutputCallbacks.add(cb.javaClass)) return
-                            val changed = cb.javaClass.methods.firstOrNull {
-                                it.name == "onOutputFormatChanged" && it.parameterTypes.size == 2
-                            }
-                            if (changed == null) {
-                                Log.w(TAG, "encoder tag: no onOutputFormatChanged on ${cb.javaClass.name}")
-                                return
-                            }
-                            XposedBridge.hookMethod(changed, object : XC_MethodHook() {
-                                override fun beforeHookedMethod(p: MethodHookParam) {
-                                    relaxOutputFormat(p.args?.getOrNull(1) as? MediaFormat, srgb)
-                                }
-                            })
-                            Log.i(TAG, "hook installed: encoder tag onOutputFormatChanged (${cb.javaClass.name})")
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "encoder tag: callback hook failed", t)
-                        }
-                    }
-                })
-            }
-            Log.i(TAG, "hook installed: encoder tag MediaCodec output (${outputs.size} getOutputFormat, ${callbacks.size} setCallback)")
-        } catch (t: Throwable) {
-            Log.e(TAG, "encoder tag output hook failed", t)
-        }
-    }
-
-    // Output formats are copies the codec already consumed from, so this
-    // cannot touch the encoder: the VUI was decided at configure time. A
-    // failure here leaves today's wrong colr tag, never a bad recording.
-    private fun relaxOutputFormat(format: MediaFormat?, srgb: Any?) {
-        if (format == null || encoderPick !== srgb) return
-        try {
-            if (!format.containsKey(COLOR_TRANSFER_KEY)) return
-            val old = try { format.getInteger(COLOR_TRANSFER_KEY) } catch (t: Throwable) { -1 }
-            format.setInteger(COLOR_TRANSFER_KEY, 0)
-            Log.i(TAG, "encoder tag: output color-transfer $old -> 0")
-        } catch (t: Throwable) {
-            Log.w(TAG, "encoder tag: output format relax failed", t)
         }
     }
 

@@ -162,16 +162,13 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'const val ENCODER_FORMAT_CLASS = "d94"' Hook.kt || fail "encoder format class (d94) missing"
   grep -q 'const val COLOR_TRANSFER_KEY = "color-transfer"' Hook.kt || fail "color-transfer key missing"
   grep -q 'param.args\[1\] = 2' Hook.kt || fail "sRGB transfer code (2) not written"
-  # The colr box cannot carry ISO 10 (AOSP maps TransferSRGB to 13), so the
-  # codec output format answers 0 (unspecified) instead — after the encoder
-  # has consumed 2, which is what fixes the VUI.
-  grep -q 'COLOR_TRANSFER_KEY, 0' Hook.kt || fail "colr relax code (0) not written"
-  grep -q 'getOutputFormat' Hook.kt || fail "codec output hook missing"
-  grep -q 'onOutputFormatChanged' Hook.kt || fail "codec callback hook missing"
-  grep -q 'private var encoderPick' Hook.kt || fail "sticky encoder pick missing"
-  # The rewrite to 2 is confined to d94.run. Relaxing it outside instead
-  # zeroed the encoder's own format — ti2.m0 propagates the key from a pool
-  # thread — and the VUI fell back to bt709 on clip C043.
+  # ISO 13 is sRGB, not PQ (PQ is 16): AOSP sIsoTransfers has {13,
+  # TransferSRGB} and ffmpeg reads nclx 13 back as iec61966-2-1, so C041/C042
+  # were already correct. Relaxing the box to 0 turned it into bt709 (C044).
+  ! grep -q 'relaxOutputFormat' Hook.kt || fail "colr relax still present"
+  # The rewrite stays confined to d94.run: ti2.m0 writes this key into the
+  # encoder's own format from a pool thread, and touching it there took the
+  # VUI back to bt709 on clip C043.
   grep -q 'encoderProfile.get() !== srgb' Hook.kt || fail "rewrite not confined to d94.run"
   grep -q 'encoderProfile.set(null)' Hook.kt || fail "d94.run confinement not cleared"
   ! grep -q 'MediaMuxer::class' Hook.kt || fail "dead MediaMuxer hook still present"
