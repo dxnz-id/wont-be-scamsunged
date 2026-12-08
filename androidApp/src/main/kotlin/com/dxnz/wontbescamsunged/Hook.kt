@@ -62,11 +62,14 @@ class Hook : IXposedHookLoadPackage {
             "com.blackmagicdesign.android.settings.model.SettingsModel\$availableColorSpaces\$1"
         const val MENU_PROFILE_CLASS =
             "com.blackmagicdesign.android.utils.entity.ColorSpaceProfile"
-        // Enum statics: w = Rec.709 (the default entry, kept selectable),
-        // x = sRGB, y = P3 D65 (Display P3). Obfuscated field names, but
-        // fixed for this app build; valueOf would pin the enum display
-        // names instead ("Rec.709", "sRGB", "P3 D65").
-        val MENU_PROFILE_FIELDS = listOf("w", "x", "y")
+        // All 11 ColorSpaceProfile constants, declaration order (dex
+        // <clinit>): w Rec.709, x sRGB, y P3 D65 were the original menu,
+        // z..G are the app's own hidden entries (P3 D60 and seven HDR
+        // profiles). Obfuscated field names, but fixed for this app build;
+        // valueOf would pin the enum display names instead ("Rec.709",
+        // "sRGB", "P3 D65"). Re-derive from the dex after a Blackmagic
+        // update.
+        val MENU_PROFILE_FIELDS = listOf("w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G")
         // Selection guard: the menu's pick is persisted by
         // settings/model/h->F (selectColorSpace) through settings/f->p0
         // (setColorSpaceProfile); session setup writes Rec.709 again from

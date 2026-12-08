@@ -56,12 +56,12 @@ Blur is not guaranteed on every One UI build — the hook only forces the flags 
 | --- | --- |
 | SystemUI floating-feature keys and `CoreRune` blur flags | Forces the blur gate on (`TRUE`). |
 | One UI Home animation tier and AOD item | Sets the launcher tier to `HighEnd` and enables `clocktransition`. |
-| Blackmagic Camera color-space menu | Exposes the sRGB and P3 D65 entries by supplying the Camera2 profile and capability keys the menu is gated on. |
+| Blackmagic Camera color-space menu | Exposes all 11 of the app's own ColorSpaceProfile entries (Rec.709, sRGB, P3 D65, P3 D60 and seven HDR profiles) by supplying the Camera2 profile and capability keys the menu is gated on. |
 | Record output interposition (`createCaptureSession`) | For sRGB / P3 D65 picks, swaps the recording output for a module-owned surface, converts BT.709 frames on a GL thread, and forwards them with their original timestamps. Rec.709 stays on the direct path. |
 
 ### Record behavior
 
-- Selecting Rec.709 leaves recording untouched; selecting sRGB or P3 D65 converts the recorded pixels through the module's GL path.
+- Selecting Rec.709 leaves recording untouched; selecting sRGB or P3 D65 converts the recorded pixels through the module's GL path. Every other profile (P3 D60, BT.2020 HLG10, Blackmagic Log HDR, Vendor Log HDR, BT.2020 HDR10, BT.2020 HDR10+, both Dolby Vision entries) stays on the direct path and is handled entirely by the app.
 - On an sRGB pick the `colr` tag reads `iec61966-2-1` (ISO 13) and the HEVC VUI says sRGB; Rec.709 picks still read `bt709`. The tag is a label, not proof the pixels were converted — check the frames.
 - If the recording output cannot be identified or swapped, the hook logs `interpose skip: <reason>` and falls back to the untouched Rec.709 path, so a failed interposition never produces a black or broken clip.
 - Known watch item: the preview may show a color shift when sRGB / P3 D65 is selected; recording is the path this conversion targets.

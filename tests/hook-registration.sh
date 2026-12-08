@@ -113,8 +113,12 @@ grep -q '"invokeSuspend"' "$HOOK" \
   || { echo "FAIL: Hook.kt does not hook invokeSuspend"; exit 1; }
 grep -q 'utils.entity.ColorSpaceProfile' "$HOOK" \
   || { echo "FAIL: Hook.kt does not resolve the ColorSpaceProfile enum"; exit 1; }
-grep -q 'MENU_PROFILE_FIELDS = listOf("w", "x", "y")' "$HOOK" \
-  || { echo "FAIL: menu list must be ColorSpaceProfile w (Rec.709) + x (sRGB) + y (P3 D65)"; exit 1; }
+# All 11 constants of ColorSpaceProfile, in declaration order (read from the
+# dex <clinit>): w Rec.709, x sRGB, y P3 D65, z P3 D60, A BT.2020 HLG10,
+# B Blackmagic Log HDR, C Vendor Log HDR, D BT.2020 HDR10, E BT.2020 HDR10+,
+# F BT.2020 PQ Dolby Vision, G BT.2020 HLG Dolby Vision.
+grep -q 'MENU_PROFILE_FIELDS = listOf("w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G")' "$HOOK" \
+  || { echo "FAIL: menu list must expose all 11 ColorSpaceProfile constants"; exit 1; }
 # Selection guard: the pick persists through settings/model/h->F and
 # settings/f->p0, and the session's auto rewrite of Rec.709 through p0
 # is the revert. A typo in an obfuscated name fails silently — the hook
@@ -153,6 +157,13 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'interpose skip:' Hook.kt || fail "interpose skip log missing"
   grep -q 'session output:' RecordInterpose.kt || fail "session output probe log missing"
   grep -q 'uMode' RecordInterpose.kt || fail "shader uMode missing"
+  # Only two picks have a shader. A third branch (say -> 3) would map an HDR
+  # profile onto a uMode no shader implements, converting on top of the app's
+  # own LUT.
+  ! grep -qE 'isPick\(pick, [a-z]+, "[^"]+"\) -> 3' Hook.kt \
+    || fail "uMode 3 has no shader; interpose must stay sRGB/P3 only"
+  grep -q 'RecordInterpose.releaseDirect()' Hook.kt \
+    || fail "unknown picks no longer fall back to the direct path"
   grep -q 'gl window: query failed' RecordInterpose.kt || fail "non-fatal query fallback missing"
   grep -q 'configuredW' RecordInterpose.kt || fail "configured size fallback missing"
   grep -q 'blocked auto Rec.709 write' Hook.kt || fail "guard log missing"
