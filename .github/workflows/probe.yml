@@ -2,10 +2,12 @@ name: Build RAW Probe
 
 # Probe dijalankan terpisah dari build modul: hanya membangun probe/ kalau
 # isi probe/ yang berubah, supaya tidak membakar runner untuk tiap push modul.
+# Path workflow-nya ikut disertakan — kalau tidak, mengubah probe.yml sendiri
+# tidak akan memicu build dan perubahan tanda tangan tidak pernah teruji.
 on:
   push:
     branches: [master]
-    paths: ['probe/**']
+    paths: ['probe/**', '.github/workflows/probe.yml']
   workflow_dispatch:
 
 permissions:
@@ -48,6 +50,42 @@ jobs:
             sleep 45
           done
           exit 1
+
+      # Keystore yang sama dengan build modul. Tanpa ini assembleDebug memakai
+      # debug keystore yang dibuat baru tiap run, sehingga tanda tangan selalu
+      # berbeda dan pm install -r gagal dengan INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+      - name: Prepare keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias scamsunged \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -storepass scamsunged \
+              -keypass scamsunged \
+              -dname "CN=WontBeScamsunged, OU=Dev, O=dxnz, L=Jakarta, ST=DKI, C=ID"
+          fi
+          echo "STOREPASS=${KEYSTORE_PASS:-scamsunged}" >> "$GITHUB_ENV"
+
+      # Ditandatangani di tempat supaya nama keluaran Gradle tidak perlu
+      # di-hardcode dan langkah upload tetap berlaku untuk pola *.apk.
+      - name: Sign probe APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          for apk in probe/build/outputs/apk/debug/*.apk; do
+            "$APKSIGNER" sign \
+              --ks release.keystore \
+              --ks-pass "pass:$STOREPASS" \
+              --key-pass "pass:$STOREPASS" \
+              "$apk"
+          done
 
       - name: Upload probe APK
         uses: actions/upload-artifact@v4
