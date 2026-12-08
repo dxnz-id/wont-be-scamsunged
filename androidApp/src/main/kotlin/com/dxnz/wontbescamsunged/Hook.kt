@@ -515,7 +515,7 @@ class Hook : IXposedHookLoadPackage {
             outputs.forEach { m ->
                 XposedBridge.hookMethod(m, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        relaxOutputFormat(param.result as? MediaFormat)
+                        relaxOutputFormat(param.result as? MediaFormat, srgb)
                     }
                 })
             }
@@ -539,7 +539,7 @@ class Hook : IXposedHookLoadPackage {
                             }
                             XposedBridge.hookMethod(changed, object : XC_MethodHook() {
                                 override fun beforeHookedMethod(p: MethodHookParam) {
-                                    relaxOutputFormat(p.args?.getOrNull(1) as? MediaFormat)
+                                    relaxOutputFormat(p.args?.getOrNull(1) as? MediaFormat, srgb)
                                 }
                             })
                             Log.i(TAG, "hook installed: encoder tag onOutputFormatChanged (${cb.javaClass.name})")
@@ -558,7 +558,7 @@ class Hook : IXposedHookLoadPackage {
     // Output formats are copies the codec already consumed from, so this
     // cannot touch the encoder: the VUI was decided at configure time. A
     // failure here leaves today's wrong colr tag, never a bad recording.
-    private fun relaxOutputFormat(format: MediaFormat?) {
+    private fun relaxOutputFormat(format: MediaFormat?, srgb: Any?) {
         if (format == null || encoderPick !== srgb) return
         try {
             if (!format.containsKey(COLOR_TRANSFER_KEY)) return
