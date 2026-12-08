@@ -44,7 +44,10 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "RawProbe"
         private const val RC_CAMERA = 1
-        private const val RAW_SECONDS = 60L
+
+        // Per kamera supaya ketiganya muat dalam satu run — total ±60 detik,
+        // sama seperti durasi tunggal pada run sebelumnya.
+        private const val DETIK_PER_KAMERA = 20L
     }
 
     private val sb = StringBuilder()
@@ -96,16 +99,31 @@ class MainActivity : Activity() {
         step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
-            try {
-                testRawSustained {
+            val rawIds = rawCameras()
+            if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
+
+            // Berantai, bukan hanya kamera pertama: butir 1 menanyakan laju RAW
+            // per kamera, dan satu kegagalan tidak boleh menggugurkan sisanya.
+            fun jalankan(i: Int) {
+                if (i >= rawIds.size) {
                     step("bandwidth") { testBandwidth() }
                     finishUp()
+                    return
                 }
-            } catch (t: Throwable) {
-                log("  GAGAL rawSustained: $t")
-                step("bandwidth") { testBandwidth() }
-                finishUp()
+                try {
+                    testRawSustained(rawIds[i], DETIK_PER_KAMERA) {
+                        // device.close() bersifat asinkron. Membuka kamera
+                        // berikutnya seketika bisa kena ERROR_CAMERA_IN_USE, dan
+                        // karena rantainya berantai, satu kegagalan seperti itu
+                        // akan menjatuhkan ketiga kamera sekaligus.
+                        handler.postDelayed({ jalankan(i + 1) }, 700)
+                    }
+                } catch (t: Throwable) {
+                    log("  GAGAL rawSustained kamera ${rawIds[i]}: $t")
+                    jalankan(i + 1)
+                }
             }
+            jalankan(0)
         } else {
             log("RAW test dilewati: izin CAMERA tidak diberikan")
             step("bandwidth") { testBandwidth() }
@@ -189,12 +207,18 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- butir 2
 
-    private fun testRawSustained(done: () -> Unit) {
+    /** Kamera yang benar-benar mengekspos RAW_SENSOR — cam3 di perangkat ini tidak. */
+    private fun rawCameras(): List<String> {
         val cm = getSystemService(CAMERA_SERVICE) as CameraManager
-        val id = cm.cameraIdList.firstOrNull()
-        if (id == null) {
-            log("tidak ada kamera"); done(); return
+        return cm.cameraIdList.filter { id ->
+            val map = cm.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            map?.getOutputSizes(ImageFormat.RAW_SENSOR)?.isNotEmpty() == true
         }
+    }
+
+    private fun testRawSustained(id: String, seconds: Long, done: () -> Unit) {
+        val cm = getSystemService(CAMERA_SERVICE) as CameraManager
         val ch = cm.getCameraCharacteristics(id)
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val sizes = map?.getOutputSizes(ImageFormat.RAW_SENSOR)
@@ -210,7 +234,7 @@ class MainActivity : Activity() {
             ?: fpsRanges?.maxByOrNull { it.upper }
 
         log("")
-        log("== 2. RAW tahan-60-detik: kamera=$id ${size.width}x${size.height} ==")
+        log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
         log("  AE fps range tersedia=${fpsRanges?.joinToString { "${it.lower}-${it.upper}" }}")
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 2)
@@ -300,15 +324,18 @@ class MainActivity : Activity() {
                                     return
                                 }
                                 log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
-                                        "durasi ${RAW_SECONDS}s (tanpa tulis disk)")
-                                handler.postDelayed({ stop("batas waktu") }, RAW_SECONDS * 1000)
-                                // Tanpa detak ini layar diam 60 detik penuh dan terlihat macet.
-                                for (ke in 1..5) {
+                                        "durasi ${seconds}s (tanpa tulis disk)")
+                                handler.postDelayed({ stop("batas waktu") }, seconds * 1000)
+                                // Tanpa detak ini layar diam penuh dan terlihat macet.
+                                // Thermal ikut dicetak: pada run 2 perangkat sudah
+                                // MODERATE sebelum tes dimulai, dan itu mengacaukan
+                                // hasilnya sehingga tidak bisa disimpulkan apa-apa.
+                                for (ke in 1 until (seconds / 10).toInt()) {
                                     handler.postDelayed({
                                         if (!stopped) {
                                             val secs = (System.nanoTime() - startNs) / 1e9
                                             val fps = if (secs > 0) f(halFrames / secs) else "?"
-                                            log("  ... ${ke * 10}s  HAL=$halFrames frame  $fps fps")
+                                            log("  ... ${ke * 10}s  HAL=$halFrames frame  $fps fps  thermal=${thermalStatus(pm)}")
                                         }
                                     }, ke * 10_000L)
                                 }
