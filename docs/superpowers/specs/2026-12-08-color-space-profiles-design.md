@@ -93,7 +93,7 @@ secara sebagian.
 | revert session (`p0` menulis Rec.709 dari cache) | guard memblokir tulisan itu, pick tetap | ✓ |
 | interpose `mode` (`when { srgb→1; p3→2; else→direct }`) | jatuh ke `else` → `releaseDirect()`, sesi direct | ✓ fail-closed |
 | `hookEncoderColorTransfer` | rewrite hanya saat `=== srgb`; pick HDR tidak disentuh | ✓ |
-| `pickName` | `else -> pick.toString()` → nama tampilan benar | ✓ |
+| `pickName` | `else -> pick.toString()` → nama internal (`BT2020_HLG10`), bukan label tampilan; hanya teks log | ✓ |
 | `pendingPick` / `profileOfEncoderConfig` | membaca apapun; tidak ada asumsi tiga nilai | ✓ |
 
 Jadi satu-satunya hal yang **belum diketahui** adalah perilaku aplikasi sendiri
