@@ -27,6 +27,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # Same gate as the module build: the shell tests extract command strings
+      # out of the Kotlin, so they run before any compile.
+      - name: Run shell tests
+        run: |
+          for t in tests/*.sh; do
+            echo "--- $t ---"
+            sh "$t"
+          done
+
       - name: Build probe APK
         shell: bash
         run: |

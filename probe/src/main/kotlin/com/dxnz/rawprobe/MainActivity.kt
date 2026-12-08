@@ -79,18 +79,33 @@ class MainActivity : Activity() {
         log("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         log("camera permission=$hasCameraPermission")
 
-        testCodecs()
-        testCameraQuery()
+        step("codecs") { testCodecs() }
+        step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
-            testRawSustained {
-                testBandwidth()
+            try {
+                testRawSustained {
+                    step("bandwidth") { testBandwidth() }
+                    finishUp()
+                }
+            } catch (t: Throwable) {
+                log("  GAGAL rawSustained: $t")
+                step("bandwidth") { testBandwidth() }
                 finishUp()
             }
         } else {
             log("RAW test dilewati: izin CAMERA tidak diberikan")
-            testBandwidth()
+            step("bandwidth") { testBandwidth() }
             finishUp()
+        }
+    }
+
+    /** Satu tes gagal tidak boleh menggugurkan tes lain, apalagi menutup aplikasinya. */
+    private fun step(label: String, body: () -> Unit) {
+        try {
+            body()
+        } catch (t: Throwable) {
+            log("  GAGAL $label: $t")
         }
     }
 
@@ -127,14 +142,10 @@ class MainActivity : Activity() {
             log("  camera $id hwLevel=${ch.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)}" +
                     " facing=${ch.get(CameraCharacteristics.LENS_FACING)}")
 
-            // Dua key ini yang jadi sumber data modul; dilewati lewat getKeys() supaya
-            // tidak menebak nama konstanta yang bisa berbeda antar API level.
-            for (key in ch.keys) {
-                val n = key.name
-                if (n.contains("DYNAMIC_RANGE") || n.contains("COLOR_SPACE_PROFILE")) {
-                    log("    $n = ${ch.get(key)}")
-                }
-            }
+            // Jangan pakai ch.keys(): di perangkat ini getKeys() melempar
+            // "IllegalArgumentException: sizes was empty" lewat MandatoryStreamCombination.
+            // Nilai dynamicRangeProfiles/colorSpaceProfiles sudah diketahui dari
+            // device_camera_info dan dari log hook, jadi tidak perlu dibaca ulang.
 
             val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
             for (fmt in map.outputFormats) {
@@ -189,12 +200,16 @@ class MainActivity : Activity() {
         var consumed = 0
         var starved = 0
         reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireNextImage()
-            if (img != null) {
-                consumed++
-                img.close()
-            } else {
-                starved++
+            try {
+                val img = r.acquireNextImage()
+                if (img != null) {
+                    consumed++
+                    img.close()
+                } else {
+                    starved++
+                }
+            } catch (e: Exception) {
+                // reader sudah ditutup saat listener ini masih terkirim; bukan kegagalan tes
             }
         }, handler)
 
@@ -249,33 +264,38 @@ class MainActivity : Activity() {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
-                    camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(s: CameraCaptureSession) {
-                            session = s
-                            val b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-                            b.addTarget(reader.surface)
-                            if (bestFps != null) {
-                                @Suppress("UNCHECKED_CAST")
-                                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestFps as android.util.Range<Int>)
+                    try {
+                        camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                session = s
+                                try {
+                                    val b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                                    b.addTarget(reader.surface)
+                                    if (bestFps != null) {
+                                        @Suppress("UNCHECKED_CAST")
+                                        b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestFps as android.util.Range<Int>)
+                                    }
+                                    startNs = System.nanoTime()
+                                    s.setRepeatingRequest(b.build(), cb, handler)
+                                } catch (e: Exception) {
+                                    log("  setRepeatingRequest gagal: $e")
+                                    stop("repeating gagal")
+                                    return
+                                }
+                                log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
+                                        "durasi ${RAW_SECONDS}s (tanpa tulis disk)")
+                                handler.postDelayed({ stop("batas waktu") }, RAW_SECONDS * 1000)
                             }
-                            startNs = System.nanoTime()
-                            try {
-                                s.setRepeatingRequest(b.build(), cb, handler)
-                            } catch (e: Exception) {
-                                log("  setRepeatingRequest gagal: $e")
-                                stop("repeating gagal")
-                                return
-                            }
-                            log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
-                                    "durasi ${RAW_SECONDS}s (tanpa tulis disk)")
-                            handler.postDelayed({ stop("batas waktu") }, RAW_SECONDS * 1000)
-                        }
 
-                        override fun onConfigureFailed(s: CameraCaptureSession) {
-                            log("  configure sesi RAW GAGAL")
-                            stop("sesi gagal")
-                        }
-                    }, handler)
+                            override fun onConfigureFailed(s: CameraCaptureSession) {
+                                log("  configure sesi RAW GAGAL")
+                                stop("sesi gagal")
+                            }
+                        }, handler)
+                    } catch (t: Throwable) {
+                        log("  createCaptureSession gagal: $t")
+                        stop("sesi gagal dibuat")
+                    }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
