@@ -1,0 +1,47 @@
+name: Build RAW Probe
+
+# Probe dijalankan terpisah dari build modul: hanya membangun probe/ kalau
+# isi probe/ yang berubah, supaya tidak membakar runner untuk tiap push modul.
+on:
+  push:
+    branches: [master]
+    paths: ['probe/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build probe APK
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew -p probe assembleDebug 2>&1 | tee probe.log; then
+              exit 0
+            fi
+            grep -q "429" probe.log || exit 1
+            echo "Maven Central 429 (attempt $attempt of 3) — retrying in 45s"
+            sleep 45
+          done
+          exit 1
+
+      - name: Upload probe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-probe-apk
+          path: probe/build/outputs/apk/debug/*.apk

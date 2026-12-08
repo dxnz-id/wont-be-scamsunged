@@ -1,0 +1,372 @@
+package com.dxnz.rawprobe
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.graphics.ImageFormat
+import android.graphics.Typeface
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.provider.MediaStore
+import android.util.Log
+import android.view.Surface
+import android.view.WindowManager
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Probe mentah untuk empat pertanyaan: ukuran/laju RAW, daya tahan RAW,
+ * format warna encoder, dan bandwidth RAM. Semua hasil dicetak ke logcat
+ * (tag RawProbe) dan disimpan sebagai teks di /sdcard/Download.
+ *
+ * Tidak ada byte frame yang ditulis ke disk: ImageReader langsung di-close.
+ */
+class MainActivity : Activity() {
+
+    companion object {
+        private const val TAG = "RawProbe"
+        private const val RC_CAMERA = 1
+        private const val RAW_SECONDS = 60L
+    }
+
+    private val sb = StringBuilder()
+    private lateinit var tv: TextView
+    private lateinit var handler: Handler
+    private var thread: HandlerThread? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        tv = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(24, 24, 24, 24)
+        }
+        setContentView(tv)
+        thread = HandlerThread("probe").also { it.start() }
+        handler = Handler(thread!!.looper)
+
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            runAll(true)
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), RC_CAMERA)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != RC_CAMERA) return
+        runAll(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+    }
+
+    private fun runAll(hasCameraPermission: Boolean) {
+        log("=== RAW PROBE ===")
+        log("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
+        log("camera permission=$hasCameraPermission")
+
+        testCodecs()
+        testCameraQuery()
+
+        if (hasCameraPermission) {
+            testRawSustained {
+                testBandwidth()
+                finishUp()
+            }
+        } else {
+            log("RAW test dilewati: izin CAMERA tidak diberikan")
+            testBandwidth()
+            finishUp()
+        }
+    }
+
+    // ---------------------------------------------------------------- butir 3
+
+    private fun testCodecs() {
+        val colorNames = constMap(MediaCodecInfo.CodecCapabilities::class.java, "COLOR_Format")
+        val hevcProfiles = constMap(MediaCodecInfo.CodecProfileLevel::class.java, "HEVCProfile")
+        val avcProfiles = constMap(MediaCodecInfo.CodecProfileLevel::class.java, "AVCProfile")
+
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        log("")
+        log("== 3a. MediaCodecList: ${list.codecInfos.size} codec ==")
+        for (info in list.codecInfos) {
+            if (!info.isEncoder) continue
+            val mime = info.supportedTypes.firstOrNull { it == "video/hevc" || it == "video/avc" } ?: continue
+            val caps = info.getCapabilitiesForType(mime)
+            val names = if (mime == "video/hevc") hevcProfiles else avcProfiles
+            val hw = if (Build.VERSION.SDK_INT >= 29) " hw=${info.isHardwareAccelerated}" else ""
+            log("  ${info.name} [$mime]$hw")
+            log("    colorFormats: ${caps.colorFormats.joinToString { "$it=${colorNames[it] ?: "?"}" }}")
+            log("    profileLevels: ${caps.profileLevels.joinToString { "${names[it.profile] ?: it.profile}@${it.level}" }}")
+        }
+    }
+
+    // ---------------------------------------------------------------- butir 1
+
+    private fun testCameraQuery() {
+        val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+        log("")
+        log("== 1. CameraCharacteristics + StreamConfigurationMap ==")
+        for (id in cm.cameraIdList) {
+            val ch = cm.getCameraCharacteristics(id)
+            log("  camera $id hwLevel=${ch.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)}" +
+                    " facing=${ch.get(CameraCharacteristics.LENS_FACING)}")
+
+            // Dua key ini yang jadi sumber data modul; dilewati lewat getKeys() supaya
+            // tidak menebak nama konstanta yang bisa berbeda antar API level.
+            for (key in ch.keys) {
+                val n = key.name
+                if (n.contains("DYNAMIC_RANGE") || n.contains("COLOR_SPACE_PROFILE")) {
+                    log("    $n = ${ch.get(key)}")
+                }
+            }
+
+            val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
+            for (fmt in map.outputFormats) {
+                val sizes = map.getOutputSizes(fmt) ?: continue
+                val interesting = fmt == ImageFormat.RAW_SENSOR ||
+                        fmt == ImageFormat.PRIVATE ||
+                        fmt == ImageFormat.YUV_420_888
+                if (!interesting) continue
+                log("    format=$fmt (${sizes.size} ukuran)")
+                if (fmt == ImageFormat.RAW_SENSOR) {
+                    for (s in sizes) {
+                        val minD = map.getMinFrameDuration(fmt, s)
+                        val stall = map.getStallDuration(fmt, s)
+                        val fps = if (minD > 0) 1e9 / minD else 0.0
+                        log("      ${s.width}x${s.height}  minFrameDur=${minD}ns" +
+                                "  maxFps=${f(fps)}  stall=${stall}ns")
+                    }
+                } else {
+                    log("      ${sizes.joinToString { "${it.width}x${it.height}" }}")
+                }
+            }
+            val hs = map.highSpeedVideoSizes
+            val hf = map.highSpeedVideoFpsRanges
+            log("    highSpeedSizes=${hs?.joinToString { "${it.width}x${it.height}" }}")
+            log("    highSpeedFps=${hf?.joinToString { "${it.lower}-${it.upper}" }}")
+        }
+    }
+
+    // ---------------------------------------------------------------- butir 2
+
+    private fun testRawSustained(done: () -> Unit) {
+        val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.firstOrNull()
+        if (id == null) {
+            log("tidak ada kamera"); done(); return
+        }
+        val ch = cm.getCameraCharacteristics(id)
+        val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val sizes = map?.getOutputSizes(ImageFormat.RAW_SENSOR)
+        if (sizes == null || sizes.isEmpty()) {
+            log("RAW_SENSOR: tidak ada ukuran di kamera $id"); done(); return
+        }
+        val size = sizes.maxByOrNull { it.width.toLong() * it.height }!!
+        val fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val bestFps = fpsRanges?.maxByOrNull { it.upper }
+
+        log("")
+        log("== 2. RAW tahan-60-detik: kamera=$id ${size.width}x${size.height} ==")
+        log("  AE fps range tersedia=${fpsRanges?.joinToString { "${it.lower}-${it.upper}" }}")
+
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 2)
+        var consumed = 0
+        var starved = 0
+        reader.setOnImageAvailableListener({ r ->
+            val img = r.acquireNextImage()
+            if (img != null) {
+                consumed++
+                img.close()
+            } else {
+                starved++
+            }
+        }, handler)
+
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        val thermal0 = thermalStatus(pm)
+
+        var halFrames = 0
+        var failed = 0
+        var lost = 0
+        var startNs = 0L
+        var stopped = false
+        var session: CameraCaptureSession? = null
+        var device: CameraDevice? = null
+
+        fun stop(msg: String) {
+            if (stopped) return
+            stopped = true
+            log("  berhenti: $msg")
+            try { session?.stopRepeating() } catch (e: Exception) { Log.w(TAG, "stopRepeating", e) }
+            try { session?.close() } catch (e: Exception) { Log.w(TAG, "session.close", e) }
+            try { device?.close() } catch (e: Exception) { Log.w(TAG, "device.close", e) }
+            try { reader.close() } catch (e: Exception) { Log.w(TAG, "reader.close", e) }
+
+            if (startNs == 0L) {
+                done(); return
+            }
+            val secs = (System.nanoTime() - startNs) / 1e9
+            if (secs <= 0.0) { done(); return }
+            log("  elapsed=${f(secs)}s")
+            log("  HAL selesai   : $halFrames frame  = ${f(halFrames / secs)} fps")
+            log("  ImageReader   : $consumed frame  = ${f(consumed / secs)} fps  (starved=$starved)")
+            log("  gagal         : onCaptureFailed=$failed  onCaptureBufferLost=$lost")
+            log("  thermal       : sebelum=$thermal0 sesudah=${thermalStatus(pm)}")
+            done()
+        }
+
+        val cb = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: CaptureResult) {
+                halFrames++
+            }
+
+            override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: CaptureResult.Failure) {
+                failed++
+            }
+
+            override fun onCaptureBufferLost(s: CameraCaptureSession, req: CaptureRequest, target: Surface, frameNumber: Long) {
+                lost++
+            }
+        }
+
+        try {
+            cm.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    device = camera
+                    camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            session = s
+                            val b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                            b.addTarget(reader.surface)
+                            if (bestFps != null) {
+                                @Suppress("UNCHECKED_CAST")
+                                b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestFps as android.util.Range<Int>)
+                            }
+                            startNs = System.nanoTime()
+                            try {
+                                s.setRepeatingRequest(b.build(), cb, handler)
+                            } catch (e: Exception) {
+                                log("  setRepeatingRequest gagal: $e")
+                                stop("repeating gagal")
+                                return
+                            }
+                            log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
+                                    "durasi ${RAW_SECONDS}s (tanpa tulis disk)")
+                            handler.postDelayed({ stop("batas waktu") }, RAW_SECONDS * 1000)
+                        }
+
+                        override fun onConfigureFailed(s: CameraCaptureSession) {
+                            log("  configure sesi RAW GAGAL")
+                            stop("sesi gagal")
+                        }
+                    }, handler)
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    stop("kamera terputus")
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    log("  openCamera error=$error  (kemungkinan kamera sedang dipakai aplikasi lain)")
+                    stop("buka kamera gagal")
+                }
+            }, handler)
+        } catch (e: Exception) {
+            log("  openCamera lempar: $e")
+            stop("exception")
+        }
+    }
+
+    // ---------------------------------------------------------------- butir 4
+
+    private fun testBandwidth() {
+        log("")
+        log("== 4. Bandwidth RAM (CPU memcpy) ==")
+        try {
+            val n = 128 * 1024 * 1024
+            val a = ByteArray(n)
+            val b = ByteArray(n)
+            repeat(4) { System.arraycopy(a, 0, b, 0, n) } // hangatkan page fault
+            var bytes = 0L
+            val t0 = System.nanoTime()
+            while (System.nanoTime() - t0 < 1_500_000_000L) {
+                System.arraycopy(a, 0, b, 0, n)
+                System.arraycopy(b, 0, a, 0, n)
+                bytes += 2L * n
+            }
+            val secs = (System.nanoTime() - t0) / 1e9
+            log("  buffer=2x${n / (1024 * 1024)}MB  dipindah=${bytes / (1024 * 1024)}MB  t=${f(secs)}s")
+            log("  CPU memcpy = ${f(bytes / secs / 1e9)} GB/s")
+            log("  catatan: ini CPU<->DRAM, bukan GPU; angka spesifikasi pabrik 25.6 atau 51.2 GB/s")
+        } catch (e: OutOfMemoryError) {
+            log("  gagal alokasi buffer: $e")
+        }
+    }
+
+    // --------------------------------------------------------------- utilitas
+
+    private fun thermalStatus(pm: PowerManager): Int =
+        if (Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1
+
+    private fun f(v: Double): String = String.format(Locale.US, "%.1f", v)
+
+    private fun constMap(clazz: Class<*>, prefix: String): Map<Int, String> =
+        clazz.declaredFields
+            .filter { it.type == Int::class.javaPrimitiveType && it.name.startsWith(prefix) }
+            .mapNotNull { fld -> try { fld.getInt(null) to fld.name } catch (e: Exception) { null } }
+            .toMap()
+
+    private fun log(line: String) {
+        sb.append(line).append('\n')
+        Log.i(TAG, line)
+        runOnUiThread { tv.text = sb.toString() }
+    }
+
+    private fun finishUp() {
+        val saved = save(sb.toString())
+        Log.i(TAG, "SAVED $saved")
+        runOnUiThread { tv.text = sb.toString() + "\n---\ntersimpan: $saved" }
+    }
+
+    private fun save(text: String): String {
+        if (Build.VERSION.SDK_INT < 29) return "butuh API 29+ untuk MediaStore.Downloads"
+        return try {
+            val name = "rawprobe-" + SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date()) + ".txt"
+            val cv = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                ?: return "gagal insert MediaStore"
+            contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            cv.clear()
+            cv.put(MediaStore.Downloads.IS_PENDING, 0)
+            contentResolver.update(uri, cv, null, null)
+            "/sdcard/Download/$name"
+        } catch (e: Exception) {
+            "gagal simpan: $e"
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        thread?.quitSafely()
+    }
+}
