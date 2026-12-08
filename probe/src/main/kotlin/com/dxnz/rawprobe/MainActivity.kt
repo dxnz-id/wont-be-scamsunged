@@ -10,8 +10,10 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.media.ImageReader
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
@@ -144,8 +146,8 @@ class MainActivity : Activity() {
                 log("    format=$fmt (${sizes.size} ukuran)")
                 if (fmt == ImageFormat.RAW_SENSOR) {
                     for (s in sizes) {
-                        val minD = map.getMinFrameDuration(fmt, s)
-                        val stall = map.getStallDuration(fmt, s)
+                        val minD = map.getOutputMinFrameDuration(fmt, s)
+                        val stall = map.getOutputStallDuration(fmt, s)
                         val fps = if (minD > 0) 1e9 / minD else 0.0
                         log("      ${s.width}x${s.height}  minFrameDur=${minD}ns" +
                                 "  maxFps=${f(fps)}  stall=${stall}ns")
@@ -230,11 +232,11 @@ class MainActivity : Activity() {
         }
 
         val cb = object : CameraCaptureSession.CaptureCallback() {
-            override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: CaptureResult) {
+            override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
                 halFrames++
             }
 
-            override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: CaptureResult.Failure) {
+            override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: CaptureFailure) {
                 failed++
             }
 
