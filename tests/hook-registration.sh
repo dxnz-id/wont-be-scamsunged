@@ -163,12 +163,17 @@ fail() { echo "FAIL: $1"; exit 1; }
   grep -q 'const val COLOR_TRANSFER_KEY = "color-transfer"' Hook.kt || fail "color-transfer key missing"
   grep -q 'param.args\[1\] = 2' Hook.kt || fail "sRGB transfer code (2) not written"
   # The colr box cannot carry ISO 10 (AOSP maps TransferSRGB to 13), so the
-  # muxer's track format loses color-transfer instead — on a sticky pick,
-  # because addTrack runs after d94.run returns, on another thread.
-  grep -q 'MediaMuxer.addTrack' Hook.kt || fail "muxer colr hook missing"
-  grep -q 'getDeclaredField("mMap")' Hook.kt || fail "MediaFormat key removal missing"
+  # codec output format answers 0 (unspecified) instead — only after the
+  # encoder has consumed 2, which is what fixes the VUI.
+  grep -q 'param.args\[1\] = 0' Hook.kt || fail "colr relax code (0) not written"
+  grep -q 'getOutputFormat' Hook.kt || fail "codec output hook missing"
+  grep -q 'onOutputFormatChanged' Hook.kt || fail "codec callback hook missing"
   grep -q 'private var encoderPick' Hook.kt || fail "sticky encoder pick missing"
-  ! grep -q 'encoderProfile = ThreadLocal' Hook.kt || fail "encoder pick must outlive d94.run"
+  # The rewrite to 2 stays confined to d94.run: outside it the output format
+  # must not be turned back into 2, or the box returns to ISO 13.
+  grep -q 'encoderProfile = ThreadLocal' Hook.kt || fail "d94.run confinement missing"
+  grep -q 'encoderProfile.set(null)' Hook.kt || fail "d94.run confinement not cleared"
+  ! grep -q 'MediaMuxer::class' Hook.kt || fail "dead MediaMuxer hook still present"
 )
 grep -q 'com.blackmagicdesign.android.blackmagiccam' README.md \
   || { echo "FAIL: README does not mention the Blackmagic scope"; exit 1; }
