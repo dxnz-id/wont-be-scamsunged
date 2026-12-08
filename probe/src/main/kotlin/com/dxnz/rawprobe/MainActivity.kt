@@ -231,11 +231,16 @@ class MainActivity : Activity() {
         }
         val size = sizes.maxByOrNull { it.width.toLong() * it.height }!!
         val fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-        // Run 4: kembali ke range longgar, persis kondisi run 1 (yang memilih
-        // 8-30). Pertanyaannya apakah AE memilih ~30 fps pada cahaya terang di
-        // kamera utama, atau tetap ~18 fps — itu yang membedakan batas keras
-        // sensor dengan efek cahaya kurang terang.
         val bestFps = fpsRanges?.maxByOrNull { it.upper }
+
+        // Shutter tetap lebih baik daripada memilih laju AE: range fps tetap
+        // masih menyisakan AE bebas menukar laju frame dengan eksposur, sehingga
+        // fps terukur mencampur batas sensor dengan cahaya ruangan. Dengan AE
+        // dimatikan dan eksposur dipaksa ke nilai terpendek, yang tersisa murni
+        // kecepatan baca sensor — dan gambarnya tidak relevan karena kita hanya
+        // menghitung frame, tidak pernah melihat isinya.
+        val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val manualExp = ch.get(CameraCharacteristics.LENS_INFO_MANUAL_EXPOSURE_AVAILABLE)
 
         log("")
         log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
@@ -316,7 +321,10 @@ class MainActivity : Activity() {
                                 try {
                                     val b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                                     b.addTarget(reader.surface)
-                                    if (bestFps != null) {
+                                    if (expRange != null) {
+                                        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                                        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, expRange.lower)
+                                    } else if (bestFps != null) {
                                         @Suppress("UNCHECKED_CAST")
                                         b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestFps as android.util.Range<Int>)
                                     }
@@ -327,7 +335,12 @@ class MainActivity : Activity() {
                                     stop("repeating gagal")
                                     return
                                 }
-                                log("  repeating jalan, targetFps=${bestFps?.lower}-${bestFps?.upper}, " +
+                                val mode = if (expRange != null) {
+                                    "shutter tetap ${expRange.lower}ns (AE mati)"
+                                } else {
+                                    "targetFps=${bestFps?.lower}-${bestFps?.upper}"
+                                }
+                                log("  repeating jalan, mode=$mode, manualExposure=$manualExp, " +
                                         "durasi ${seconds}s (tanpa tulis disk)")
                                 handler.postDelayed({ stop("batas waktu") }, seconds * 1000)
                                 // Tanpa detak ini layar diam penuh dan terlihat macet.
