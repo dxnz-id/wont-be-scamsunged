@@ -178,8 +178,8 @@ class MainActivity : Activity() {
 
             // Jangan pakai ch.keys(): di perangkat ini getKeys() melempar
             // "IllegalArgumentException: sizes was empty" lewat MandatoryStreamCombination.
-            // Nilai dynamicRangeProfiles/colorSpaceProfiles sudah diketahui dari
-            // device_camera_info dan dari log hook, jadi tidak perlu dibaca ulang.
+            // Nilai dynamicRangeProfiles/colorSpaceProfiles sudah ada di
+            // device_camera_info, jadi tidak perlu dibaca ulang.
 
             val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
             for (fmt in map.outputFormats) {

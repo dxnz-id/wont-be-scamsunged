@@ -3,9 +3,9 @@
 # "IllegalArgumentException: sizes was empty" on SM-A356E / Android 16 — it
 # walks MandatoryStreamCombination internally and one combination is empty,
 # which force-closed the probe the moment it opened. Do not call it. Both
-# values it would have printed are already known from device_camera_info
-# (dynamicRangeProfiles=STANDARD) and from the hook's availableColorSpaces
-# log, so skipping it costs no data.
+# values it would have printed are already in device_camera_info
+# (dynamicRangeProfiles=STANDARD, colorSpaceProfiles=REC709), so skipping
+# it costs no data.
 cd "$(dirname "$0")/.."
 f=probe/src/main/kotlin/com/dxnz/rawprobe/MainActivity.kt
 

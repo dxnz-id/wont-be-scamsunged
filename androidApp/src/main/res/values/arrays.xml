@@ -6,8 +6,5 @@
         <item>com.sec.android.app.launcher</item>
         <!-- Camera queries the 3D-surface flag and carries view-blur code. -->
         <item>com.sec.android.app.camera</item>
-        <!-- Blackmagic Camera reads two Camera2 color-space keys the A35
-             HAL never reports; the hook fabricates them. -->
-        <item>com.blackmagicdesign.android.blackmagiccam</item>
     </string-array>
 </resources>

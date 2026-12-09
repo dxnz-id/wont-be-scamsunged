@@ -35,7 +35,7 @@ The KernelSU **Action** button runs `action.sh`, which only reports status (prop
 
 The first two are other projects' modules and are **not** bundled in ours. If Zygisk Next misbehaves on your build, ReZygisk — the open-source Zygisk implementation — is a drop-in alternative.
 
-One-time setup: open the LSPosed manager, enable **Won't be Scamsunged**, set its scope to `com.android.systemui`, `com.sec.android.app.launcher` (the app switcher and app drawer run there, not in SystemUI), `com.sec.android.app.camera` and `com.blackmagicdesign.android.blackmagiccam` (Blackmagic Camera — the hook fabricates the Camera2 color-space keys its menu is gated on), then reboot. LSPosed only suggests new scope entries when the module is first enabled: on an existing install, add Blackmagic Camera by hand and force-stop the app afterwards.
+One-time setup: open the LSPosed manager, enable **Won't be Scamsunged**, set its scope to `com.android.systemui`, `com.sec.android.app.launcher` (the app switcher and app drawer run there, not in SystemUI) and `com.sec.android.app.camera`, then reboot. LSPosed only suggests new scope entries when the module is first enabled: on an existing install, add any missing entry by hand and force-stop the app afterwards.
 
 Verify the hook loaded:
 
@@ -43,7 +43,7 @@ Verify the hook loaded:
 adb logcat -d | grep WontBeScamsunged
 ```
 
-`loaded in com.android.systemui`, `loaded in com.sec.android.app.launcher`, `loaded in com.sec.android.app.camera` and `loaded in com.blackmagicdesign.android.blackmagiccam` mean the framework picked the module up (the Blackmagic line appears when that app starts); the lines after it report which flags were forced.
+`loaded in com.android.systemui`, `loaded in com.sec.android.app.launcher` and `loaded in com.sec.android.app.camera` mean the framework picked the module up; the lines after it report which flags were forced.
 
 - No `loaded in` line at all → the framework did not load the module: re-check the three ZIPs and the scope.
 - `loaded in` present but no flag forced (only `not found` lines) → this One UI build needs an updated flag list, and blur stays off.
@@ -56,16 +56,6 @@ Blur is not guaranteed on every One UI build — the hook only forces the flags 
 | --- | --- |
 | SystemUI floating-feature keys and `CoreRune` blur flags | Forces the blur gate on (`TRUE`). |
 | One UI Home animation tier and AOD item | Sets the launcher tier to `HighEnd` and enables `clocktransition`. |
-| Blackmagic Camera color-space menu | Exposes all 11 of the app's own ColorSpaceProfile entries (Rec.709, sRGB, P3 D65, P3 D60 and seven HDR profiles) by supplying the Camera2 profile and capability keys the menu is gated on. |
-| Record output interposition (`createCaptureSession`) | For sRGB / P3 D65 picks, swaps the recording output for a module-owned surface, converts BT.709 frames on a GL thread, and forwards them with their original timestamps. Rec.709 stays on the direct path. |
-
-### Record behavior
-
-- Selecting Rec.709 leaves recording untouched; selecting sRGB or P3 D65 converts the recorded pixels through the module's GL path. Every other profile (P3 D60, BT.2020 HLG10, Blackmagic Log HDR, Vendor Log HDR, BT.2020 HDR10, BT.2020 HDR10+, both Dolby Vision entries) stays on the direct path and is handled entirely by the app.
-- On an sRGB pick the `colr` tag reads `iec61966-2-1` (ISO 13) and the HEVC VUI says sRGB; Rec.709 picks still read `bt709`. The tag is a label, not proof the pixels were converted — check the frames.
-- If the recording output cannot be identified or swapped, the hook logs `interpose skip: <reason>` and falls back to the untouched Rec.709 path, so a failed interposition never produces a black or broken clip.
-- Known watch item: the preview may show a color shift when sRGB / P3 D65 is selected; recording is the path this conversion targets.
-- Look for `interpose pick=`, `interpose skip:` and `session output:` in the `WontBeScamsunged` logcat lines when checking a session.
 
 ## Build
 
