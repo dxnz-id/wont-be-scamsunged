@@ -13,6 +13,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
+import android.media.Image
 import android.media.ImageReader
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -33,8 +34,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Probe mentah untuk empat pertanyaan: ukuran/laju RAW, daya tahan RAW,
- * format warna encoder, dan bandwidth RAM. Semua hasil dicetak ke logcat
+ * Probe mentah untuk lima pertanyaan: ukuran/laju RAW, daya tahan RAW,
+ * format warna encoder, bandwidth RAM, dan apakah HAL menerima eksposur
+ * manual di luar 0,1 s yang diiklankan. Semua hasil dicetak ke logcat
  * (tag RawProbe) dan disimpan sebagai teks di /sdcard/Download.
  *
  * Tidak ada byte frame yang ditulis ke disk: ImageReader langsung di-close.
@@ -109,8 +111,20 @@ class MainActivity : Activity() {
             // per kamera, dan satu kegagalan tidak boleh menggugurkan sisanya.
             fun jalankan(i: Int) {
                 if (i >= rawIds.size) {
-                    step("bandwidth") { testBandwidth() }
-                    finishUp()
+                    // Penerimaan eksposur memakai kamera, jadi diajukan setelah
+                    // rantai RAW selesai. Kalau langkah ini mati sebelum kamera
+                    // terbuka, rantai tetap harus mencapai finishUp — tanpa itu
+                    // seluruh hasil run hilang begitu aplikasi ditutup.
+                    fun akhir() {
+                        step("bandwidth") { testBandwidth() }
+                        finishUp()
+                    }
+                    try {
+                        testExposureAcceptance { akhir() }
+                    } catch (t: Throwable) {
+                        log("  GAGAL exposure: $t")
+                        akhir()
+                    }
                     return
                 }
                 try {
@@ -422,6 +436,208 @@ class MainActivity : Activity() {
         } catch (e: OutOfMemoryError) {
             log("  gagal alokasi buffer: $e")
         }
+    }
+
+    // ---------------------------------------------------------------- butir 5
+
+    /**
+     * Apakah HAL menerima SENSOR_EXPOSURE_TIME di luar 0,1 s yang diiklankan?
+     * EXIF tidak dipercaya — aplikasi yang menulisnya bisa saja berbohong.
+     * Dicatat dua hal yang independen: nilai yang dilaporkan HAL di
+     * TotalCaptureResult, dan kecerahan nyata frame (rata-rata plane Y,
+     * dihitung di memori; tidak ada byte gambar yang ditulis).
+     */
+    private fun testExposureAcceptance(done: () -> Unit) {
+        val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+        val id = if (cm.cameraIdList.contains("0")) "0" else cm.cameraIdList.firstOrNull()
+        if (id == null) {
+            log("== 5. Penerimaan SENSOR_EXPOSURE_TIME: tidak ada kamera ==")
+            done(); return
+        }
+        val ch = cm.getCameraCharacteristics(id)
+        val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val sensRange = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val size = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888)
+            ?.minByOrNull { it.width.toLong() * it.height }
+
+        log("")
+        log("== 5. Penerimaan SENSOR_EXPOSURE_TIME: kamera $id ==")
+        log("  diiklankan eksposur=${expRange?.lower}-${expRange?.upper}ns" +
+                "  sensitivitas=${sensRange?.lower}-${sensRange?.upper}")
+        if (expRange == null || size == null) {
+            log("  data tidak lengkap — tes dilewati")
+            done(); return
+        }
+
+        // 0,1 s = batas yang diiklankan, baseline jalur yang pasti diterima;
+        // 0,5 s = angka yang dipakai hack Samsung di Open Camera; 1 s dan
+        // 10 s = batas key vendor Samsung sekaligus batas Pro mode bawaan.
+        val nilai = listOf(100_000_000L, 500_000_000L, 1_000_000_000L, 10_000_000_000L)
+
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+        var luma: Double? = null
+        var lumaAt = 0L
+        // Semua callback berjalan di satu thread `handler`, jadi luma tidak
+        // perlu volatil; lumaAt menolak sisa frame tembakan sebelumnya.
+        reader.setOnImageAvailableListener({ r ->
+            val img = r.acquireNextImage()
+            if (img != null) {
+                try {
+                    luma = meanY(img)
+                    lumaAt = System.nanoTime()
+                } finally {
+                    img.close()
+                }
+            }
+        }, handler)
+
+        var finished = false
+        var session: CameraCaptureSession? = null
+        var device: CameraDevice? = null
+        var watchdog: Runnable? = null
+
+        fun selesai(msg: String) {
+            if (finished) return
+            finished = true
+            watchdog?.let { handler.removeCallbacks(it) }
+            if (msg.isNotEmpty()) log("  berhenti: $msg")
+            try { session?.close() } catch (e: Exception) { Log.w(TAG, "session.close", e) }
+            try { device?.close() } catch (e: Exception) { Log.w(TAG, "device.close", e) }
+            try { reader.close() } catch (e: Exception) { Log.w(TAG, "reader.close", e) }
+            done()
+        }
+
+        fun tembak(i: Int) {
+            val want = nilai[i]
+            luma = null
+            lumaAt = 0L
+            val shotStart = System.nanoTime()
+            var settled = false
+
+            fun lanjut() {
+                if (settled || finished) return
+                settled = true
+                watchdog?.let { handler.removeCallbacks(it) }
+                if (i + 1 >= nilai.size) selesai("") else tembak(i + 1)
+            }
+
+            // Eksposur 10 s + 8 s toleransi: tanpa batas waktu, HAL yang
+            // diam-menolak membuat langkah ini menggantung selamanya.
+            val batasMs = want / 1_000_000L + 8_000L
+            val w = Runnable {
+                if (!settled && !finished) {
+                    log("  minta=${want}ns  tidak ada callback dalam ${batasMs}ms")
+                    lanjut()
+                }
+            }
+            watchdog = w
+            handler.postDelayed(w, batasMs)
+
+            try {
+                // createCaptureRequest melempar CameraAccessException; kalau
+                // dibiarkan di luar try, exception-nya keluar dari onConfigured
+                // dan menjatuhkan seluruh run, bukan cuma satu nilai.
+                val b = device!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+                b.addTarget(reader.surface)
+                b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                sensRange?.let { b.set(CaptureRequest.SENSOR_SENSITIVITY, it.lower) }
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, want)
+
+                session!!.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult
+                    ) {
+                        if (settled || finished) return
+                        val reported = result.get(CaptureRequest.SENSOR_EXPOSURE_TIME)
+                        val t0 = System.nanoTime()
+                        fun coba() {
+                            if (settled || finished) return
+                            val l = if (luma != null && lumaAt >= shotStart) luma else null
+                            if (l == null && System.nanoTime() - t0 < 3_000_000_000L) {
+                                handler.postDelayed({ coba() }, 200)
+                                return
+                            }
+                            val lumaStr = if (l == null) "tidak ada" else f(l)
+                            val repStr = reported?.toString() ?: "-"
+                            log("  minta=${want}ns  dilapor=${repStr}ns  luma=$lumaStr")
+                            lanjut()
+                        }
+                        coba()
+                    }
+
+                    override fun onCaptureFailed(
+                        s: CameraCaptureSession, req: CaptureRequest, failure: CaptureFailure
+                    ) {
+                        if (settled || finished) return
+                        log("  minta=${want}ns  DITOLAK HAL reason=${failure.reason}")
+                        lanjut()
+                    }
+                }, handler)
+            } catch (e: Exception) {
+                log("  minta=${want}ns  capture lempar: $e")
+                lanjut()
+            }
+        }
+
+        try {
+            cm.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    device = camera
+                    try {
+                        camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                session = s
+                                tembak(0)
+                            }
+
+                            override fun onConfigureFailed(s: CameraCaptureSession) {
+                                log("  configure sesi eksposur GAGAL")
+                                selesai("sesi gagal")
+                            }
+                        }, handler)
+                    } catch (t: Throwable) {
+                        log("  createCaptureSession eksposur gagal: $t")
+                        selesai("sesi gagal dibuat")
+                    }
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    selesai("kamera terputus")
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    selesai("openCamera error=$error")
+                }
+            }, handler)
+        } catch (e: Exception) {
+            log("  openCamera eksposur lempar: $e")
+            selesai("exception")
+        }
+    }
+
+    /** Rata-rata plane Y disampel tiap piksel ke-8 — cukup untuk membandingkan kecerahan. */
+    private fun meanY(img: Image): Double {
+        val p = img.planes[0]
+        val buf = p.buffer
+        val rs = p.rowStride
+        val ps = p.pixelStride
+        var sum = 0L
+        var n = 0L
+        var y = 0
+        while (y < img.height) {
+            val row = y * rs
+            var x = 0
+            while (x < img.width) {
+                sum += buf.get(row + x * ps).toInt() and 0xFF
+                n++
+                x += 8
+            }
+            y += 8
+        }
+        return if (n > 0) sum.toDouble() / n else -1.0
     }
 
     // --------------------------------------------------------------- utilitas
