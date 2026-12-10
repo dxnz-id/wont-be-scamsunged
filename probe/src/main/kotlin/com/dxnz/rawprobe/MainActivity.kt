@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.media.Image
 import android.media.ImageReader
@@ -549,7 +550,7 @@ class MainActivity : Activity() {
                         s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult
                     ) {
                         if (settled || finished) return
-                        val reported = result.get(CaptureRequest.SENSOR_EXPOSURE_TIME)
+                        val reported = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
                         val t0 = System.nanoTime()
                         fun coba() {
                             if (settled || finished) return

@@ -10,7 +10,7 @@ f=probe/src/main/kotlin/com/dxnz/rawprobe/MainActivity.kt
 
 grep -q 'private fun testExposureAcceptance' "$f" || { echo "FAIL: exposure step missing"; exit 1; }
 grep -q 'testExposureAcceptance {' "$f" || { echo "FAIL: exposure step not wired into runAll"; exit 1; }
-grep -q 'result.get(CaptureRequest.SENSOR_EXPOSURE_TIME)' "$f" || { echo "FAIL: does not read back what the HAL actually applied"; exit 1; }
+grep -q 'result.get(CaptureResult.SENSOR_EXPOSURE_TIME)' "$f" || { echo "FAIL: does not read back what the HAL actually applied"; exit 1; }
 grep -q 'DITOLAK HAL' "$f" || { echo "FAIL: rejected captures must be reported, not skipped"; exit 1; }
 grep -q 'private fun meanY' "$f" || { echo "FAIL: brightness check missing"; exit 1; }
 
