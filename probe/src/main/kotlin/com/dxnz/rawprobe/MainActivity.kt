@@ -3,6 +3,7 @@ package com.dxnz.rawprobe
 import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -59,6 +60,12 @@ class MainActivity : ComponentActivity() {
         private const val RC_CAMERA = 1
 
         private const val DETIK_PER_KAMERA = 20L
+
+        private val STAGE_TITLE = mapOf(
+            "codecs" to "Daftar codec",
+            "cameraQuery" to "Karakteristik kamera",
+            "bandwidth" to "Bandwidth RAM"
+        )
     }
 
     private val sb = StringBuilder()
@@ -68,6 +75,11 @@ class MainActivity : ComponentActivity() {
     private var started = false
     private val logText = mutableStateOf("")
     private val extraText = mutableStateOf("")
+    private var stageStart = 0
+    private val stageIndex = mutableStateOf(0)
+    private val stageTotal = mutableStateOf(0)
+    private val stageTitle = mutableStateOf("")
+    private val thumbnail = mutableStateOf<Bitmap?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,7 +97,7 @@ class MainActivity : ComponentActivity() {
                 else -> lightColorScheme()
             }
             MaterialTheme(colorScheme = scheme) {
-                LogView(logText.value, extraText.value)
+                ProbeScreen()
             }
         }
 
@@ -112,12 +124,14 @@ class MainActivity : ComponentActivity() {
         log("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         log("camera permission=$hasCameraPermission")
 
+        val rawIds = if (hasCameraPermission) rawCameras() else emptyList()
+        stageTotal.value = if (hasCameraPermission) 4 + rawIds.size else 3
+
         step("codecs") { testCodecs() }
         step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
 
-            val rawIds = rawCameras()
             if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
 
             fun jalankan(i: Int) {
@@ -127,6 +141,7 @@ class MainActivity : ComponentActivity() {
                         step("bandwidth") { testBandwidth() }
                         finishUp()
                     }
+                    beginStage("Penerimaan waktu eksposur")
                     try {
                         testExposureAcceptance { akhir() }
                     } catch (t: Throwable) {
@@ -135,6 +150,7 @@ class MainActivity : ComponentActivity() {
                     }
                     return
                 }
+                beginStage("Uji ketahanan RAW · kamera ${rawIds[i]}")
                 try {
                     testRawSustained(rawIds[i], DETIK_PER_KAMERA) {
 
@@ -153,7 +169,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun beginStage(title: String) {
+        stageStart = sb.length
+        stageTitle.value = title
+        stageIndex.value = stageIndex.value + 1
+    }
+
     private fun step(label: String, body: () -> Unit) {
+        beginStage(STAGE_TITLE[label] ?: label)
         try {
             body()
         } catch (t: Throwable) {
@@ -640,7 +663,7 @@ class MainActivity : ComponentActivity() {
 
     private fun render(extra: String = "") {
         runOnUiThread {
-            logText.value = sb.toString()
+            logText.value = sb.substring(stageStart)
             extraText.value = extra
         }
     }
@@ -670,6 +693,30 @@ class MainActivity : ComponentActivity() {
             "/sdcard/Download/$name"
         } catch (e: Exception) {
             "gagal simpan: $e"
+        }
+    }
+
+    @Composable
+    private fun ProbeScreen() {
+        val state = rememberScrollState()
+        LaunchedEffect(Unit) {
+            snapshotFlow { state.maxValue }.collect { state.scrollTo(it) }
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(state)
+                .padding(16.dp)
+        ) {
+            Text(
+                text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value} · ${stageTitle.value}",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                text = logText.value + extraText.value,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp
+            )
         }
     }
 
@@ -729,24 +776,4 @@ fun verdictOf(log: String): String {
     val failed = FAILED_LINE.find(log)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     if (thermalUp || starved > 0 || failed > 0) return "SELESAI, ada catatan"
     return "SELESAI"
-}
-
-@Composable
-private fun LogView(text: String, extra: String) {
-    val state = rememberScrollState()
-    LaunchedEffect(Unit) {
-        snapshotFlow { state.maxValue }.collect { state.scrollTo(it) }
-    }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(state)
-            .padding(16.dp)
-    ) {
-        Text(
-            text = text + extra,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp
-        )
-    }
 }
