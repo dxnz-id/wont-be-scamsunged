@@ -679,6 +679,58 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val LUMA_LINE = Regex("minta=(\\d+)ns\\s+dilapor=(-?\\d+)ns.*luma=([0-9.]+)")
+private val THERMAL_LINE = Regex("thermal\\s*: sebelum=(-?\\d+) sesudah=(-?\\d+)")
+private val STARVED_LINE = Regex("starved=(\\d+)")
+private val FAILED_LINE = Regex("onCaptureFailed=(\\d+)")
+
+fun verdictOf(log: String): String {
+    val lines = log.lines()
+
+    val fatal = lines.any { raw ->
+        val l = raw.lowercase()
+        when {
+            "oncapturefailed=" in l -> false
+            "berhenti:" in l -> "berhenti: batas waktu" !in l
+            "gagal" in l -> true
+            "ditolak hal" in l -> true
+            "error=" in l -> true
+            "tidak ada callback" in l -> true
+            "lempar" in l -> true
+            "butuh api 29+" in l -> true
+            "dilewati" in l -> true
+            else -> false
+        }
+    }
+    if (fatal) return "ULANGI"
+
+    val lumaLines = lines.filter { "luma=" in it }
+    if (lumaLines.isNotEmpty()) {
+        if (lumaLines.any { "luma=tidak ada" in it }) return "ULANGI — adegan gelap"
+        val rows = lumaLines.mapNotNull { LUMA_LINE.find(it)?.groupValues }
+        if (rows.size == lumaLines.size) {
+            if (rows.any { it[1] != it[2] }) return "ULANGI"
+            val nums = rows.mapNotNull { it[3].toDoubleOrNull() }
+            if (nums.size >= 4 && nums.all { it < 5.0 }) {
+                val lo = nums.minOrNull()!!
+                val hi = nums.maxOrNull()!!
+                if (hi - lo <= 1.0) return "ULANGI — adegan gelap"
+            }
+        }
+    }
+
+    val thermalUp = lines.any { raw ->
+        val m = THERMAL_LINE.find(raw)?.groupValues ?: return@any false
+        val a = m[1].toIntOrNull() ?: return@any false
+        val b = m[2].toIntOrNull() ?: return@any false
+        a >= 0 && b > a
+    }
+    val starved = STARVED_LINE.find(log)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val failed = FAILED_LINE.find(log)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    if (thermalUp || starved > 0 || failed > 0) return "SELESAI, ada catatan"
+    return "SELESAI"
+}
+
 @Composable
 private fun LogView(text: String, extra: String) {
     val state = rememberScrollState()

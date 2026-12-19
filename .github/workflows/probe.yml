@@ -38,6 +38,9 @@ jobs:
             sh "$t"
           done
 
+      - name: Run unit tests
+        run: ./gradlew -p probe testDebugUnitTest
+
       - name: Build probe APK
         shell: bash
         run: |
