@@ -496,7 +496,6 @@ class MainActivity : ComponentActivity() {
             log("  data tidak lengkap — tes dilewati")
             done(); return
         }
-        val maxFd: Long = maxFdRaw
 
         val nilai = listOf(100_000_000L, 500_000_000L, 1_000_000_000L, 10_000_000_000L)
 
@@ -564,11 +563,7 @@ class MainActivity : ComponentActivity() {
                 sensRange?.let { b.set(CaptureRequest.SENSOR_SENSITIVITY, it.lower) }
                 b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, want)
 
-                val fd = want.coerceIn(minFd, maxFd)
-                if (fd < want) {
-                    log("  peringatan: frame duration dibatasi max ${maxFd}ns < minta ${want}ns")
-                }
-                b.set(CaptureRequest.SENSOR_FRAME_DURATION, fd)
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, want)
 
                 session!!.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(

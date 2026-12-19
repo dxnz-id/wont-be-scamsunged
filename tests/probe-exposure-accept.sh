@@ -10,6 +10,7 @@ grep -q 'private fun meanY' "$f" || { echo "FAIL: brightness check missing"; exi
 grep -q 'CaptureRequest.SENSOR_FRAME_DURATION' "$f" || { echo "FAIL: frame duration never set — exposure gets clamped to it"; exit 1; }
 grep -q 'SENSOR_INFO_MAX_FRAME_DURATION' "$f" || { echo "FAIL: frame duration ceiling not read, clamp target unknown"; exit 1; }
 grep -q 'getOutputMinFrameDuration' "$f" || { echo "FAIL: frame duration floor not read"; exit 1; }
+grep -q 'SENSOR_FRAME_DURATION, want' "$f" || { echo "FAIL: frame duration still capped below the requested exposure"; exit 1; }
 
 grep -q 'tidak ada callback' "$f" || { echo "FAIL: no watchdog — a silent HAL hangs the probe"; exit 1; }
 
