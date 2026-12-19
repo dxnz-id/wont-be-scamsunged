@@ -457,6 +457,7 @@ class MainActivity : Activity() {
         }
         val ch = cm.getCameraCharacteristics(id)
         val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val frameRange = ch.get(CameraCharacteristics.SENSOR_INFO_FRAME_DURATION_RANGE)
         val sensRange = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val size = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.YUV_420_888)
@@ -465,8 +466,9 @@ class MainActivity : Activity() {
         log("")
         log("== 5. Penerimaan SENSOR_EXPOSURE_TIME: kamera $id ==")
         log("  diiklankan eksposur=${expRange?.lower}-${expRange?.upper}ns" +
+                "  frame=${frameRange?.lower}-${frameRange?.upper}ns" +
                 "  sensitivitas=${sensRange?.lower}-${sensRange?.upper}")
-        if (expRange == null || size == null) {
+        if (expRange == null || frameRange == null || size == null) {
             log("  data tidak lengkap — tes dilewati")
             done(); return
         }
@@ -544,6 +546,16 @@ class MainActivity : Activity() {
                 b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 sensRange?.let { b.set(CaptureRequest.SENSOR_SENSITIVITY, it.lower) }
                 b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, want)
+                // Frame duration harus >= eksposur. Dibiarkan, template masih
+                // membawa default pendek dan HAL memotong eksposur ke situ —
+                // request 10 s diterima, lalu diam-diameter jadi ±33 ms.
+                if (want > frameRange.upper) {
+                    log("  peringatan: frame duration max ${frameRange.upper}ns < minta ${want}ns")
+                }
+                b.set(
+                    CaptureRequest.SENSOR_FRAME_DURATION,
+                    want.coerceIn(frameRange.lower, frameRange.upper)
+                )
 
                 session!!.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -551,6 +563,7 @@ class MainActivity : Activity() {
                     ) {
                         if (settled || finished) return
                         val reported = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                        val fdReported = result.get(CaptureResult.SENSOR_FRAME_DURATION)
                         val t0 = System.nanoTime()
                         fun coba() {
                             if (settled || finished) return
@@ -561,7 +574,8 @@ class MainActivity : Activity() {
                             }
                             val lumaStr = if (l == null) "tidak ada" else f(l)
                             val repStr = reported?.toString() ?: "-"
-                            log("  minta=${want}ns  dilapor=${repStr}ns  luma=$lumaStr")
+                            val fdStr = fdReported?.let { "${it}ns" } ?: "-"
+                            log("  minta=${want}ns  dilapor=${repStr}ns  frame=$fdStr  luma=$lumaStr")
                             lanjut()
                         }
                         coba()

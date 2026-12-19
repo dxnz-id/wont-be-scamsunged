@@ -14,6 +14,13 @@ grep -q 'result.get(CaptureResult.SENSOR_EXPOSURE_TIME)' "$f" || { echo "FAIL: d
 grep -q 'DITOLAK HAL' "$f" || { echo "FAIL: rejected captures must be reported, not skipped"; exit 1; }
 grep -q 'private fun meanY' "$f" || { echo "FAIL: brightness check missing"; exit 1; }
 
+# SENSOR_EXPOSURE_TIME above the template's default frame duration is an
+# invalid combination: the HAL clamps the exposure down to that duration,
+# still reports the exposure the app asked for, and the frame stays dark.
+# The step has to move frame duration together with the exposure.
+grep -q 'CaptureRequest.SENSOR_FRAME_DURATION' "$f" || { echo "FAIL: frame duration never set — exposure gets clamped to it"; exit 1; }
+grep -q 'SENSOR_INFO_FRAME_DURATION_RANGE' "$f" || { echo "FAIL: frame duration range not read, clamp target unknown"; exit 1; }
+
 # A HAL that stays silent must not hang the run: every shot needs a deadline.
 grep -q 'tidak ada callback' "$f" || { echo "FAIL: no watchdog — a silent HAL hangs the probe"; exit 1; }
 
