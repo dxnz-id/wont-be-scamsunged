@@ -15,6 +15,6 @@ grep -q 'if (!started || persisted) return' "$f" || { echo "FAIL: onStop guard c
 grep -q 'private fun thumbOf' "$f" || { echo "FAIL: thumbnail extraction missing"; exit 1; }
 grep -q 'thumbTried' "$f" || { echo "FAIL: one-shot guard missing — sampling every frame would starve the queue"; exit 1; }
 grep -q 'img?.close()' "$f" || { echo "FAIL: image not closed in finally — buffer leak"; exit 1; }
-grep -q 'asImageBitmap' "$f" || { echo "FAIL: thumbnail never rendered"; exit 1; }
+grep -q 'import androidx.compose.ui.graphics.asImageBitmap' "$f" || { echo "FAIL: thumbnail never rendered — asImageBitmap not imported"; exit 1; }
 
 echo "PASS: probe stage screens and verdict wiring present"
