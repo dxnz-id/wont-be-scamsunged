@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -28,6 +29,7 @@ import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -204,6 +206,7 @@ class MainActivity : ComponentActivity() {
         stageStart = sb.length
         stageTitle.value = title
         stageIndex.value = stageIndex.value + 1
+        thumbnail.value = null
     }
 
     private fun step(label: String, body: () -> Unit) {
@@ -301,17 +304,24 @@ class MainActivity : ComponentActivity() {
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 4)
         var consumed = 0
         var starved = 0
+        var thumbTried = false
         reader.setOnImageAvailableListener({ r ->
+            var img: Image? = null
             try {
-                val img = r.acquireNextImage()
+                img = r.acquireNextImage()
                 if (img != null) {
                     consumed++
-                    img.close()
+                    if (!thumbTried) {
+                        thumbTried = true
+                        val bmp = thumbOf(img)
+                        runOnUiThread { thumbnail.value = bmp }
+                    }
                 } else {
                     starved++
                 }
             } catch (e: Exception) {
-
+            } finally {
+                img?.close()
             }
         }, handler)
 
@@ -502,6 +512,7 @@ class MainActivity : ComponentActivity() {
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
         var luma: Double? = null
         var lumaAt = 0L
+        var thumbTried = false
 
         reader.setOnImageAvailableListener({ r ->
             val img = r.acquireNextImage()
@@ -509,6 +520,11 @@ class MainActivity : ComponentActivity() {
                 try {
                     luma = meanY(img)
                     lumaAt = System.nanoTime()
+                    if (!thumbTried) {
+                        thumbTried = true
+                        val bmp = thumbOf(img)
+                        runOnUiThread { thumbnail.value = bmp }
+                    }
                 } finally {
                     img.close()
                 }
@@ -751,6 +767,12 @@ class MainActivity : ComponentActivity() {
                 .verticalScroll(state)
                 .padding(16.dp)
         ) {
+            if (thumbnail.value != null) {
+                Image(
+                    bitmap = thumbnail.value!!.asImageBitmap(),
+                    contentDescription = null
+                )
+            }
             Text(
                 text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value} · ${stageTitle.value} · $mmss",
                 style = MaterialTheme.typography.titleSmall
@@ -792,6 +814,28 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         thread?.quitSafely()
     }
+}
+
+private fun thumbOf(img: Image): Bitmap {
+    val step = maxOf(1, img.width / 320)
+    val bw = img.width / step
+    val bh = img.height / step
+    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+    val p = img.planes[0]
+    val buf = p.buffer
+    val rs = p.rowStride
+    val ps = p.pixelStride
+    val cap = buf.capacity()
+    for (y in 0 until bh) {
+        val row = y * step * rs
+        for (x in 0 until bw) {
+            val idx = row + x * step * ps
+            if (idx >= cap) break
+            val v = buf.get(idx).toInt() and 0xFF
+            bmp.setPixel(x, y, Color.rgb(v, v, v))
+        }
+    }
+    return bmp
 }
 
 private val LUMA_LINE = Regex("minta=(\\d+)ns\\s+dilapor=(-?\\d+)ns.*luma=([0-9.]+)")

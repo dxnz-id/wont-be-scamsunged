@@ -12,4 +12,9 @@ grep -q 'sb.setLength(0)' "$f" || { echo "FAIL: log not cleared — run 2 would 
 grep -q 'normalEnd' "$f" || { echo "FAIL: Ulangi must be gated on a normal completion"; exit 1; }
 grep -q 'if (!started || persisted) return' "$f" || { echo "FAIL: onStop guard changed"; exit 1; }
 
+grep -q 'private fun thumbOf' "$f" || { echo "FAIL: thumbnail extraction missing"; exit 1; }
+grep -q 'thumbTried' "$f" || { echo "FAIL: one-shot guard missing — sampling every frame would starve the queue"; exit 1; }
+grep -q 'img?.close()' "$f" || { echo "FAIL: image not closed in finally — buffer leak"; exit 1; }
+grep -q 'asImageBitmap' "$f" || { echo "FAIL: thumbnail never rendered"; exit 1; }
+
 echo "PASS: probe stage screens and verdict wiring present"
