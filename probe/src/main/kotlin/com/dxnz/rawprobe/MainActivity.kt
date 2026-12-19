@@ -34,22 +34,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Probe mentah untuk lima pertanyaan: ukuran/laju RAW, daya tahan RAW,
- * format warna encoder, bandwidth RAM, dan apakah HAL menerima eksposur
- * manual di luar 0,1 s yang diiklankan. Semua hasil dicetak ke logcat
- * (tag RawProbe) dan disimpan sebagai teks di /sdcard/Download.
- *
- * Tidak ada byte frame yang ditulis ke disk: ImageReader langsung di-close.
- */
 class MainActivity : Activity() {
 
     companion object {
         private const val TAG = "RawProbe"
         private const val RC_CAMERA = 1
 
-        // Per kamera supaya ketiganya muat dalam satu run — total ±60 detik,
-        // sama seperti durasi tunggal pada run sebelumnya.
         private const val DETIK_PER_KAMERA = 20L
     }
 
@@ -69,9 +59,7 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setPadding(24, 24, 24, 24)
         }
-        // Seperti Termux: teks bertambah ke bawah dan tampilan selalu menempel
-        // di baris terakhir. Tanpa ini TextView biasa menampilkan bagian atas,
-        // sehingga progres tidak pernah terlihat.
+
         scroll = ScrollView(this).apply {
             addView(tv)
             isFillViewport = true
@@ -102,20 +90,13 @@ class MainActivity : Activity() {
         step("cameraQuery") { testCameraQuery() }
 
         if (hasCameraPermission) {
-            // Semua kamera, bukan hanya yang pertama: butir 1 menanyakan laju
-            // RAW per kamera, dan angka lama dari metode AE tidak bisa
-            // dipercaya — kamera 1 berubah 4× antar run dalam kondisi sama.
+
             val rawIds = rawCameras()
             if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
 
-            // Berantai, bukan hanya kamera pertama: butir 1 menanyakan laju RAW
-            // per kamera, dan satu kegagalan tidak boleh menggugurkan sisanya.
             fun jalankan(i: Int) {
                 if (i >= rawIds.size) {
-                    // Penerimaan eksposur memakai kamera, jadi diajukan setelah
-                    // rantai RAW selesai. Kalau langkah ini mati sebelum kamera
-                    // terbuka, rantai tetap harus mencapai finishUp — tanpa itu
-                    // seluruh hasil run hilang begitu aplikasi ditutup.
+
                     fun akhir() {
                         step("bandwidth") { testBandwidth() }
                         finishUp()
@@ -130,10 +111,7 @@ class MainActivity : Activity() {
                 }
                 try {
                     testRawSustained(rawIds[i], DETIK_PER_KAMERA) {
-                        // device.close() bersifat asinkron. Membuka kamera
-                        // berikutnya seketika bisa kena ERROR_CAMERA_IN_USE, dan
-                        // karena rantainya berantai, satu kegagalan seperti itu
-                        // akan menjatuhkan ketiga kamera sekaligus.
+
                         handler.postDelayed({ jalankan(i + 1) }, 700)
                     }
                 } catch (t: Throwable) {
@@ -149,7 +127,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Satu tes gagal tidak boleh menggugurkan tes lain, apalagi menutup aplikasinya. */
     private fun step(label: String, body: () -> Unit) {
         try {
             body()
@@ -157,8 +134,6 @@ class MainActivity : Activity() {
             log("  GAGAL $label: $t")
         }
     }
-
-    // ---------------------------------------------------------------- butir 3
 
     private fun testCodecs() {
         val colorNames = constMap(MediaCodecInfo.CodecCapabilities::class.java, "COLOR_Format")
@@ -180,8 +155,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- butir 1
-
     private fun testCameraQuery() {
         val cm = getSystemService(CAMERA_SERVICE) as CameraManager
         log("")
@@ -190,11 +163,6 @@ class MainActivity : Activity() {
             val ch = cm.getCameraCharacteristics(id)
             log("  camera $id hwLevel=${ch.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)}" +
                     " facing=${ch.get(CameraCharacteristics.LENS_FACING)}")
-
-            // Jangan pakai ch.keys(): di perangkat ini getKeys() melempar
-            // "IllegalArgumentException: sizes was empty" lewat MandatoryStreamCombination.
-            // Nilai dynamicRangeProfiles/colorSpaceProfiles sudah ada di
-            // device_camera_info, jadi tidak perlu dibaca ulang.
 
             val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
             for (fmt in map.outputFormats) {
@@ -223,9 +191,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- butir 2
-
-    /** Kamera yang benar-benar mengekspos RAW_SENSOR — cam3 di perangkat ini tidak. */
     private fun rawCameras(): List<String> {
         val cm = getSystemService(CAMERA_SERVICE) as CameraManager
         return cm.cameraIdList.filter { id ->
@@ -247,21 +212,12 @@ class MainActivity : Activity() {
         val fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         val bestFps = fpsRanges?.maxByOrNull { it.upper }
 
-        // Shutter tetap lebih baik daripada memilih laju AE: range fps tetap
-        // masih menyisakan AE bebas menukar laju frame dengan eksposur, sehingga
-        // fps terukur mencampur batas sensor dengan cahaya ruangan. Dengan AE
-        // dimatikan dan eksposur dipaksa ke nilai terpendek, yang tersisa murni
-        // kecepatan baca sensor — dan gambarnya tidak relevan karena kita hanya
-        // menghitung frame, tidak pernah melihat isinya.
         val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
 
         log("")
         log("== 2. RAW ${seconds}s: kamera=$id ${size.width}x${size.height} ==")
         log("  AE fps range tersedia=${fpsRanges?.joinToString { "${it.lower}-${it.upper}" }}")
 
-        // 4 buffer, bukan 2: dengan 2, HAL bisa berhenti menulis kalau kita
-        // lambat mengembalikan buffer, sehingga 16.1 fps bisa jadi batas kita
-        // dan bukan batas sensor. Naik ke 4 memisahkan dua kemungkinan itu.
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 4)
         var consumed = 0
         var starved = 0
@@ -275,7 +231,7 @@ class MainActivity : Activity() {
                     starved++
                 }
             } catch (e: Exception) {
-                // reader sudah ditutup saat listener ini masih terkirim; bukan kegagalan tes
+
             }
         }, handler)
 
@@ -359,10 +315,7 @@ class MainActivity : Activity() {
                                 log("  repeating jalan, mode=$mode, " +
                                         "durasi ${seconds}s (tanpa tulis disk)")
                                 handler.postDelayed({ stop("batas waktu") }, seconds * 1000)
-                                // Tanpa detak ini layar diam penuh dan terlihat macet.
-                                // Thermal ikut dicetak: pada run 2 perangkat sudah
-                                // MODERATE sebelum tes dimulai, dan itu mengacaukan
-                                // hasilnya sehingga tidak bisa disimpulkan apa-apa.
+
                                 for (ke in 1 until (seconds / 10).toInt()) {
                                     handler.postDelayed({
                                         if (!stopped) {
@@ -410,19 +363,15 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- butir 4
-
     private fun testBandwidth() {
         log("")
         log("== 4. Bandwidth RAM (CPU memcpy) ==")
         try {
-            // 128MB memicu OOM: heap default 256MB dan setelah tes RAW tersisa
-            // sekitar 125MB. 32MB tetap jauh melebihi L3, jadi angkanya tetap
-            // DRAM, bukan cache.
+
             val n = 32 * 1024 * 1024
             val a = ByteArray(n)
             val b = ByteArray(n)
-            repeat(4) { System.arraycopy(a, 0, b, 0, n) } // hangatkan page fault
+            repeat(4) { System.arraycopy(a, 0, b, 0, n) }
             var bytes = 0L
             val t0 = System.nanoTime()
             while (System.nanoTime() - t0 < 1_500_000_000L) {
@@ -439,15 +388,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- butir 5
-
-    /**
-     * Apakah HAL menerima SENSOR_EXPOSURE_TIME di luar 0,1 s yang diiklankan?
-     * EXIF tidak dipercaya — aplikasi yang menulisnya bisa saja berbohong.
-     * Dicatat dua hal yang independen: nilai yang dilaporkan HAL di
-     * TotalCaptureResult, dan kecerahan nyata frame (rata-rata plane Y,
-     * dihitung di memori; tidak ada byte gambar yang ditulis).
-     */
     private fun testExposureAcceptance(done: () -> Unit) {
         val cm = getSystemService(CAMERA_SERVICE) as CameraManager
         val id = if (cm.cameraIdList.contains("0")) "0" else cm.cameraIdList.firstOrNull()
@@ -457,32 +397,33 @@ class MainActivity : Activity() {
         }
         val ch = cm.getCameraCharacteristics(id)
         val expRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val frameRange = ch.get(CameraCharacteristics.SENSOR_INFO_FRAME_DURATION_RANGE)
+        val maxFdRaw = ch.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)
         val sensRange = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-        val size = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val streamMap = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val size = streamMap
             ?.getOutputSizes(ImageFormat.YUV_420_888)
             ?.minByOrNull { it.width.toLong() * it.height }
+
+        val minFd = size?.let { streamMap?.getOutputMinFrameDuration(ImageFormat.YUV_420_888, it) }
+            ?: 0L
 
         log("")
         log("== 5. Penerimaan SENSOR_EXPOSURE_TIME: kamera $id ==")
         log("  diiklankan eksposur=${expRange?.lower}-${expRange?.upper}ns" +
-                "  frame=${frameRange?.lower}-${frameRange?.upper}ns" +
+                "  frameDurasi=$minFd-${maxFdRaw}ns" +
                 "  sensitivitas=${sensRange?.lower}-${sensRange?.upper}")
-        if (expRange == null || frameRange == null || size == null) {
+        if (expRange == null || maxFdRaw == null || size == null) {
             log("  data tidak lengkap — tes dilewati")
             done(); return
         }
+        val maxFd: Long = maxFdRaw
 
-        // 0,1 s = batas yang diiklankan, baseline jalur yang pasti diterima;
-        // 0,5 s = angka yang dipakai hack Samsung di Open Camera; 1 s dan
-        // 10 s = batas key vendor Samsung sekaligus batas Pro mode bawaan.
         val nilai = listOf(100_000_000L, 500_000_000L, 1_000_000_000L, 10_000_000_000L)
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
         var luma: Double? = null
         var lumaAt = 0L
-        // Semua callback berjalan di satu thread `handler`, jadi luma tidak
-        // perlu volatil; lumaAt menolak sisa frame tembakan sebelumnya.
+
         reader.setOnImageAvailableListener({ r ->
             val img = r.acquireNextImage()
             if (img != null) {
@@ -525,8 +466,6 @@ class MainActivity : Activity() {
                 if (i + 1 >= nilai.size) selesai("") else tembak(i + 1)
             }
 
-            // Eksposur 10 s + 8 s toleransi: tanpa batas waktu, HAL yang
-            // diam-menolak membuat langkah ini menggantung selamanya.
             val batasMs = want / 1_000_000L + 8_000L
             val w = Runnable {
                 if (!settled && !finished) {
@@ -538,24 +477,18 @@ class MainActivity : Activity() {
             handler.postDelayed(w, batasMs)
 
             try {
-                // createCaptureRequest melempar CameraAccessException; kalau
-                // dibiarkan di luar try, exception-nya keluar dari onConfigured
-                // dan menjatuhkan seluruh run, bukan cuma satu nilai.
+
                 val b = device!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                 b.addTarget(reader.surface)
                 b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 sensRange?.let { b.set(CaptureRequest.SENSOR_SENSITIVITY, it.lower) }
                 b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, want)
-                // Frame duration harus >= eksposur. Dibiarkan, template masih
-                // membawa default pendek dan HAL memotong eksposur ke situ —
-                // request 10 s diterima, lalu diam-diameter jadi ±33 ms.
-                if (want > frameRange.upper) {
-                    log("  peringatan: frame duration max ${frameRange.upper}ns < minta ${want}ns")
+
+                val fd = want.coerceIn(minFd, maxFd)
+                if (fd < want) {
+                    log("  peringatan: frame duration dibatasi max ${maxFd}ns < minta ${want}ns")
                 }
-                b.set(
-                    CaptureRequest.SENSOR_FRAME_DURATION,
-                    want.coerceIn(frameRange.lower, frameRange.upper)
-                )
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, fd)
 
                 session!!.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -633,7 +566,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Rata-rata plane Y disampel tiap piksel ke-8 — cukup untuk membandingkan kecerahan. */
     private fun meanY(img: Image): Double {
         val p = img.planes[0]
         val buf = p.buffer
@@ -654,8 +586,6 @@ class MainActivity : Activity() {
         }
         return if (n > 0) sum.toDouble() / n else -1.0
     }
-
-    // --------------------------------------------------------------- utilitas
 
     private fun thermalStatus(pm: PowerManager): Int =
         if (Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1
@@ -682,7 +612,6 @@ class MainActivity : Activity() {
         render("\n---\ntersimpan: $saved")
     }
 
-    /** Gambar ulang lalu selipkan ke baris terakhir, seperti terminal. */
     private fun render(extra: String = "") {
         runOnUiThread {
             tv.text = sb.toString() + extra
@@ -690,15 +619,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Menyimpan apa adanya kalau pengguna menutup aplikasi sebelum tes selesai —
-     * tanpa ini, menutup di tengah jalan berarti kehilangan seluruh hasil.
-     *
-     * `started` menahan simpanan saat dialog izin: PermissionController tampil
-     * sebagai aktivitas di atas, sehingga onStop terpicu sebelum runAll().
-     * Tanpa penjaga itu, file kosong tersimpan lebih dulu dan hasil aslinya
-     * tidak pernah ikut tertulis.
-     */
     override fun onStop() {
         super.onStop()
         if (!started || persisted) return
