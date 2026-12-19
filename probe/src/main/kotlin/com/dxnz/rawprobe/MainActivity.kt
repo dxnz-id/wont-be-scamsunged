@@ -741,8 +741,8 @@ class MainActivity : ComponentActivity() {
             snapshotFlow { state.maxValue }.collect { state.scrollTo(it) }
         }
         LaunchedEffect(finished.value) {
-            tick.value = 0
             if (!finished.value) {
+                tick.value = 0
                 while (true) {
                     delay(1000)
                     tick.value++
