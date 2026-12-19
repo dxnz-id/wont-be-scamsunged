@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -43,6 +44,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -80,6 +83,10 @@ class MainActivity : ComponentActivity() {
     private val stageTotal = mutableStateOf(0)
     private val stageTitle = mutableStateOf("")
     private val thumbnail = mutableStateOf<Bitmap?>(null)
+    private val stageResults = mutableStateOf(listOf<Pair<String, String>>())
+    private val finalVerdict = mutableStateOf("")
+    private val finished = mutableStateOf(false)
+    private var normalEnd = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,6 +125,23 @@ class MainActivity : ComponentActivity() {
         runAll(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
     }
 
+    private fun restart() {
+        handler.removeCallbacksAndMessages(null)
+        sb.setLength(0)
+        stageStart = 0
+        stageIndex.value = 0
+        stageTotal.value = 0
+        stageTitle.value = ""
+        stageResults.value = emptyList()
+        finalVerdict.value = ""
+        thumbnail.value = null
+        finished.value = false
+        normalEnd = false
+        persisted = false
+        log("=== ULANGI ===")
+        startProbe()
+    }
+
     private fun runAll(hasCameraPermission: Boolean) {
         started = true
         log("=== RAW PROBE ===")
@@ -138,8 +162,10 @@ class MainActivity : ComponentActivity() {
                 if (i >= rawIds.size) {
 
                     fun akhir() {
+                        normalEnd = true
                         step("bandwidth") { testBandwidth() }
                         finishUp()
+                        finished.value = true
                     }
                     beginStage("Penerimaan waktu eksposur")
                     try {
@@ -164,12 +190,17 @@ class MainActivity : ComponentActivity() {
             jalankan(0)
         } else {
             log("RAW test dilewati: izin CAMERA tidak diberikan")
+            normalEnd = true
             step("bandwidth") { testBandwidth() }
             finishUp()
+            finished.value = true
         }
     }
 
     private fun beginStage(title: String) {
+        if (stageIndex.value > 0)
+            stageResults.value = stageResults.value +
+                (stageTitle.value to verdictOf(sb.substring(stageStart)))
         stageStart = sb.length
         stageTitle.value = title
         stageIndex.value = stageIndex.value + 1
@@ -656,6 +687,12 @@ class MainActivity : ComponentActivity() {
     private fun finishUp() {
         if (persisted) return
         persisted = true
+        if (normalEnd) {
+            if (stageIndex.value > 0)
+                stageResults.value = stageResults.value +
+                    (stageTitle.value to verdictOf(sb.substring(stageStart)))
+            finalVerdict.value = verdictOf(sb.toString())
+        }
         val saved = save(sb.toString())
         Log.i(TAG, "SAVED $saved")
         render("\n---\ntersimpan: $saved")
@@ -699,9 +736,20 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ProbeScreen() {
         val state = rememberScrollState()
+        val tick = remember { mutableStateOf(0) }
         LaunchedEffect(Unit) {
             snapshotFlow { state.maxValue }.collect { state.scrollTo(it) }
         }
+        LaunchedEffect(finished.value) {
+            tick.value = 0
+            if (!finished.value) {
+                while (true) {
+                    delay(1000)
+                    tick.value++
+                }
+            }
+        }
+        val mmss = String.format(Locale.US, "%02d:%02d", tick.value / 60, tick.value % 60)
         Column(
             Modifier
                 .fillMaxSize()
@@ -709,14 +757,39 @@ class MainActivity : ComponentActivity() {
                 .padding(16.dp)
         ) {
             Text(
-                text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value} · ${stageTitle.value}",
+                text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value} · ${stageTitle.value} · $mmss",
                 style = MaterialTheme.typography.titleSmall
             )
+            if (finished.value && normalEnd) {
+                Summary()
+            } else {
+                Text(
+                    text = logText.value + extraText.value,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun Summary() {
+        for ((title, verdict) in stageResults.value) {
             Text(
-                text = logText.value + extraText.value,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
+                text = "${if (verdict.startsWith("ULANGI")) "✗" else "✓"} $title — $verdict"
             )
+        }
+        Text(
+            text = finalVerdict.value,
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            text = extraText.value,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
+        Button(onClick = { restart() }) {
+            Text("Ulangi")
         }
     }
 

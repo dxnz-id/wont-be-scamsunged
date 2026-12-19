@@ -6,4 +6,10 @@ grep -q 'sb.substring(stageStart)' "$f" || { echo "FAIL: screen must show only t
 grep -q 'stageTotal' "$f" || { echo "FAIL: stage count missing"; exit 1; }
 grep -q 'TAHAP ' "$f" || { echo "FAIL: stage header missing"; exit 1; }
 
-echo "probe-stage-screens: stage framing present"
+grep -q 'verdictOf(sb.toString())' "$f" || { echo "FAIL: final verdict not computed from the whole log"; exit 1; }
+grep -q 'removeCallbacksAndMessages(null)' "$f" || { echo "FAIL: pending stage callbacks not cleared before a re-run"; exit 1; }
+grep -q 'sb.setLength(0)' "$f" || { echo "FAIL: log not cleared — run 2 would append to run 1"; exit 1; }
+grep -q 'normalEnd' "$f" || { echo "FAIL: Ulangi must be gated on a normal completion"; exit 1; }
+grep -q 'if (!started || persisted) return' "$f" || { echo "FAIL: onStop guard changed"; exit 1; }
+
+echo "PASS: probe stage screens and verdict wiring present"
