@@ -1,11 +1,9 @@
 package com.dxnz.rawprobe
 
 import android.Manifest
-import android.app.Activity
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
-import android.graphics.Typeface
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -26,15 +24,35 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
 import android.view.Surface
-import android.view.View
 import android.view.WindowManager
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "RawProbe"
@@ -44,30 +62,37 @@ class MainActivity : Activity() {
     }
 
     private val sb = StringBuilder()
-    private lateinit var tv: TextView
-    private lateinit var scroll: ScrollView
     private lateinit var handler: Handler
     private var thread: HandlerThread? = null
     private var persisted = false
     private var started = false
+    private val logText = mutableStateOf("")
+    private val extraText = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        tv = TextView(this).apply {
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setPadding(24, 24, 24, 24)
-        }
-
-        scroll = ScrollView(this).apply {
-            addView(tv)
-            isFillViewport = true
-        }
-        setContentView(scroll)
         thread = HandlerThread("probe").also { it.start() }
         handler = Handler(thread!!.looper)
 
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val ctx = LocalContext.current
+            val scheme = when {
+                Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(ctx)
+                Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(ctx)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colorScheme = scheme) {
+                LogView(logText.value, extraText.value)
+            }
+        }
+
+        startProbe()
+    }
+
+    private fun startProbe() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             runAll(true)
         } else {
@@ -76,6 +101,7 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != RC_CAMERA) return
         runAll(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
     }
@@ -614,8 +640,8 @@ class MainActivity : Activity() {
 
     private fun render(extra: String = "") {
         runOnUiThread {
-            tv.text = sb.toString() + extra
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            logText.value = sb.toString()
+            extraText.value = extra
         }
     }
 
@@ -650,5 +676,25 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         thread?.quitSafely()
+    }
+}
+
+@Composable
+private fun LogView(text: String, extra: String) {
+    val state = rememberScrollState()
+    LaunchedEffect(Unit) {
+        snapshotFlow { state.maxValue }.collect { state.scrollTo(it) }
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(state)
+            .padding(16.dp)
+    ) {
+        Text(
+            text = text + extra,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
     }
 }
