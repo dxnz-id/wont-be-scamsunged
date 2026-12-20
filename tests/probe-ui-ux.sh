@@ -17,4 +17,10 @@ grep -q 'labelLarge' "$f" || { echo "FAIL: timer style missing"; exit 1; }
 grep -q 'CircleShape' "$f" || { echo "FAIL: stage map missing"; exit 1; }
 grep -q 'horizontalScroll' "$f" || { echo "FAIL: stage map must not overflow"; exit 1; }
 
+grep -q 'aspectRatio(4f/3f)' "$f" || { echo "FAIL: thumbnail unconstrained"; exit 1; }
+grep -q 'ContentScale.CenterCrop' "$f" || { echo "FAIL: thumbnail not cropped"; exit 1; }
+grep -q 'fun SettingsCard' "$f" || { echo "FAIL: settings panel missing"; exit 1; }
+grep -q 'surfaceContainer' "$f" || { echo "FAIL: settings panel not tonal"; exit 1; }
+grep -q 'camInfo.value.isNotEmpty()' "$f" || { echo "FAIL: panel must hide when no settings"; exit 1; }
+
 echo "PASS: probe UI structure present"
