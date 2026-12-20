@@ -23,4 +23,10 @@ grep -q 'fun SettingsCard' "$f" || { echo "FAIL: settings panel missing"; exit 1
 grep -q 'surfaceContainer' "$f" || { echo "FAIL: settings panel not tonal"; exit 1; }
 grep -q 'camInfo.value.isNotEmpty()' "$f" || { echo "FAIL: panel must hide when no settings"; exit 1; }
 
+grep -q 'headlineMedium' "$f" || { echo "FAIL: verdict not prominent"; exit 1; }
+grep -q 'FilledTonalButton' "$f" || { echo "FAIL: redo button not restyled"; exit 1; }
+grep -q 'errorContainer' "$f" || { echo "FAIL: verdict has no failure color"; exit 1; }
+grep -q 'secondaryContainer' "$f" || { echo "FAIL: verdict banner colors missing"; exit 1; }
+grep -q 'CardDefaults.cardColors' "$f" || { echo "FAIL: verdict banner colors missing"; exit 1; }
+
 echo "PASS: probe UI structure present"

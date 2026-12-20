@@ -50,9 +50,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
@@ -942,21 +943,52 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Summary() {
-        for ((title, verdict) in stageResults.value) {
-            Text(
-                text = "${if (verdict.startsWith("ULANGI")) "✗" else "✓"} $title — $verdict"
-            )
+        val verdict = finalVerdict.value
+        val results = stageResults.value
+        val lulus = results.count { !it.second.startsWith("ULANGI") }
+        val banner = when {
+            verdict.startsWith("ULANGI") -> MaterialTheme.colorScheme.errorContainer
+            verdict == "SELESAI, ada catatan" -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.primaryContainer
         }
-        Text(
-            text = finalVerdict.value,
-            style = MaterialTheme.typography.titleMedium
-        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = banner)
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    text = verdict,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$lulus dari ${results.size} tahap lulus",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        for ((title, v) in results) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (v.startsWith("ULANGI")) "✗" else "✓",
+                    color = if (v.startsWith("ULANGI"))
+                        MaterialTheme.colorScheme.error
+                    else
+                        MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(text = "$title — $v")
+            }
+        }
         Text(
             text = extraText.value,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp
         )
-        Button(onClick = { restart() }) {
+        Spacer(Modifier.height(16.dp))
+        FilledTonalButton(onClick = { restart() }, modifier = Modifier.fillMaxWidth()) {
             Text("Ulangi")
         }
     }
