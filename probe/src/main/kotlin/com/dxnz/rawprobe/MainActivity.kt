@@ -1068,6 +1068,17 @@ fun verdictOf(log: String): String {
                 val hi = nums.maxOrNull()!!
                 if (hi - lo <= 1.0) return "ULANGI — adegan gelap"
             }
+            val pairs = rows.mapNotNull { r ->
+                val minta = r[1].toLongOrNull()
+                val luma = r[3].toDoubleOrNull()
+                if (minta != null && luma != null) minta to luma else null
+            }
+            if (pairs.size >= 2) {
+                val minShot = pairs.minBy { it.first }
+                val maxShot = pairs.maxBy { it.first }
+                if (maxShot.second < 250.0 && maxShot.second < minShot.second * 10.0)
+                    return "ULANGI — eksposur tidak diterapkan"
+            }
         }
     }
 
