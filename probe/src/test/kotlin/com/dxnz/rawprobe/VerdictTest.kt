@@ -15,10 +15,10 @@ class VerdictTest {
           ImageReader   : 400 frame  = 20.0 fps  (starved=0)
           gagal         : onCaptureFailed=0  onCaptureBufferLost=0
           thermal       : sebelum=0 sesudah=0
-          minta=100000000ns  dilapor=100000000ns  frame=100000000ns  luma=5.9
-          minta=500000000ns  dilapor=500000000ns  frame=500000000ns  luma=6.1
-          minta=1000000000ns  dilapor=1000000000ns  frame=1000000000ns  luma=6.0
-          minta=10000000000ns  dilapor=10000000000ns  frame=10000000000ns  luma=6.2
+          minta=100000000ns  dilapor=100000000ns  frame=100000000ns  luma=20.0
+          minta=500000000ns  dilapor=500000000ns  frame=500000000ns  luma=50.0
+          minta=1000000000ns  dilapor=1000000000ns  frame=1000000000ns  luma=100.0
+          minta=10000000000ns  dilapor=10000000000ns  frame=10000000000ns  luma=200.0
     """.trimIndent()
 
     private val thermalRise = cleanRun + "\n  thermal       : sebelum=0 sesudah=2\n"
@@ -41,6 +41,20 @@ class VerdictTest {
         minta=500000000ns  dilapor=500000000ns  frame=500000000ns  luma=2.8
         minta=1000000000ns  dilapor=1000000000ns  frame=1000000000ns  luma=2.8
         minta=10000000000ns  dilapor=10000000000ns  frame=10000000000ns  luma=2.8
+    """.trimIndent()
+
+    private val flatLitRun = """
+        minta=100000000ns  dilapor=100000000ns  frame=100000000ns  luma=22.2  iso=25 ae=INACTIVE
+        minta=500000000ns  dilapor=500000000ns  frame=500000000ns  luma=20.9  iso=25 ae=INACTIVE
+        minta=1000000000ns  dilapor=1000000000ns  frame=1000000000ns  luma=20.6  iso=25 ae=INACTIVE
+        minta=10000000000ns  dilapor=10000000000ns  frame=10000000000ns  luma=20.4  iso=25 ae=INACTIVE
+    """.trimIndent()
+
+    private val saturatedRun = """
+        minta=100000000ns  dilapor=100000000ns  frame=100000000ns  luma=100.0
+        minta=500000000ns  dilapor=500000000ns  frame=500000000ns  luma=150.0
+        minta=1000000000ns  dilapor=1000000000ns  frame=1000000000ns  luma=200.0
+        minta=10000000000ns  dilapor=10000000000ns  frame=10000000000ns  luma=255.0
     """.trimIndent()
 
     private val noLuma = """
@@ -98,5 +112,15 @@ class VerdictTest {
     @Test
     fun missingFrameSaysRetryWithTheSceneReason() {
         assertEquals("ULANGI — adegan gelap", verdictOf(noLuma))
+    }
+
+    @Test
+    fun flatLitSceneSaysExposureNotApplied() {
+        assertEquals("ULANGI — eksposur tidak diterapkan", verdictOf(flatLitRun))
+    }
+
+    @Test
+    fun saturatedRunReportsSuccess() {
+        assertEquals("SELESAI", verdictOf(saturatedRun))
     }
 }
