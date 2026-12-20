@@ -624,7 +624,10 @@ class MainActivity : ComponentActivity() {
                             val lumaStr = if (l == null) "tidak ada" else f(l)
                             val repStr = reported?.toString() ?: "-"
                             val fdStr = fdReported?.let { "${it}ns" } ?: "-"
-                            log("  minta=${want}ns  dilapor=${repStr}ns  frame=$fdStr  luma=$lumaStr")
+                            val isoNow = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: "-"
+                            val aeNow = result.get(CaptureResult.CONTROL_AE_STATE)
+                            val aeStr = aeNow?.let { constMap(CameraMetadata::class.java, "CONTROL_AE_STATE_")[it] ?: "$it" } ?: "-"
+                            log("  minta=${want}ns  dilapor=${repStr}ns  frame=$fdStr  luma=$lumaStr  iso=$isoNow  ae=$aeStr")
                             lanjut()
                         }
                         coba()
