@@ -15,6 +15,7 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
@@ -671,7 +672,7 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= 28) {
                             val sc = SessionConfiguration(
                                 SessionConfiguration.SESSION_REGULAR,
-                                listOf(reader.surface),
+                                listOf(OutputConfiguration(reader.surface)),
                                 { r -> handler.post(r) },
                                 sessCb
                             )
