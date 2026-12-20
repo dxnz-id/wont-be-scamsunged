@@ -671,9 +671,19 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         if (Build.VERSION.SDK_INT >= 28) {
+                            val outCfg = OutputConfiguration(reader.surface)
+                            val ucs = cm.getCameraCharacteristics(id)
+                                .get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES)
+                            log("  use case tersedia: ${ucs?.joinToString()}")
+                            if (ucs?.contains(0x20000L) == true) {
+                                outCfg.setStreamUseCase(0x20000L)
+                                log("  stream use case capture (0x20000) diset")
+                            } else {
+                                log("  use case capture (0x20000) tidak didukung")
+                            }
                             val sc = SessionConfiguration(
                                 SessionConfiguration.SESSION_REGULAR,
-                                listOf(OutputConfiguration(reader.surface)),
+                                listOf(outCfg),
                                 { r -> handler.post(r) },
                                 sessCb
                             )
