@@ -658,6 +658,29 @@ class MainActivity : ComponentActivity() {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
+                    runCatching {
+                        val cls = camera.javaClass
+                        val semua = (cls.methods.toList() + cls.declaredMethods.toList())
+                            .distinctBy { it.name + it.parameterTypes.joinToString(",") { p -> p.name } }
+                        semua.filter { it.name.contains("aram", true) || it.name.contains("raw", true) }
+                            .forEach {
+                                log("  kandidat ${cls.simpleName}.${it.name}(${it.parameterTypes.joinToString(",") { p -> p.simpleName }})")
+                            }
+                        val m = semua.firstOrNull {
+                            it.name == "setParameters" && it.parameterTypes.contentEquals(arrayOf<Class<*>>(String::class.java))
+                        } ?: semua.firstOrNull {
+                            it.name == "setCameraParameter" && it.parameterTypes.contentEquals(arrayOf<Class<*>>(String::class.java))
+                        } ?: semua.firstOrNull {
+                            it.name.contains("aram", true) && it.parameterTypes.contentEquals(arrayOf<Class<*>>(String::class.java))
+                        }
+                        if (m != null) {
+                            m.isAccessible = true
+                            m.invoke(camera, "first-entrance=false;samsungcamera=true;factorytest=false;shootingmode=5;recording-fps=0;sw-vdis=false;video-beautyface=false;vtmode=0;operation_mode=none;ssm_shot_mode=0;recording_dr_mode=sdr;sw-super_vdis=false;stream_type=0;")
+                            log("  setParameter terpanggil: ${m.name}")
+                        } else {
+                            log("  tidak ada method setParameter(String) di ${cls.simpleName}")
+                        }
+                    }.onFailure { log("  setParameter gagal: ${it.javaClass.simpleName}: ${it.message}") }
                     try {
                         val sessCb = object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(s: CameraCaptureSession) {
