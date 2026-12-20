@@ -675,11 +675,11 @@ class MainActivity : ComponentActivity() {
                             val ucs = cm.getCameraCharacteristics(id)
                                 .get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES)
                             log("  use case tersedia: ${ucs?.joinToString()}")
-                            if (ucs?.contains(0x20000L) == true) {
-                                outCfg.setStreamUseCase(0x20000L)
-                                log("  stream use case capture (0x20000) diset")
+                            if (ucs?.contains(2L) == true) {
+                                outCfg.setStreamUseCase(2L)
+                                log("  stream use case capture (2) diset")
                             } else {
-                                log("  use case capture (0x20000) tidak didukung")
+                                log("  use case capture (2) tidak didukung")
                             }
                             val sc = SessionConfiguration(
                                 SessionConfiguration.SESSION_REGULAR,
