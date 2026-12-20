@@ -1,35 +1,52 @@
 # Bukti eksposur 10 detik — SM-A356E
 
-Ditulis 2026-12-20. Menyimpan bukti riset shutter 10 detik supaya tidak hilang
-bersama file sementara di perangkat.
+Ditulis 2026-12-20; diperbarui hari yang sama setelah rekaman logcat kamera
+bawaan. File mentah: `$PREFIX/tmp/opencode/stock-10s-logcat.txt` (12 MB) dan
+`stock-10s-dumpsys.txt` (396 KB) — di area tmp, bisa dibersihkan kapan saja;
+baris kunci sudah dikutip di bawah.
 
-## 1. Foto eksposur 10 detik (terverifikasi)
+## 1. Foto 10 detik dari kamera bawaan, 2026-12-20 (terverifikasi)
 
-- File: `/sdcard/DCIM/1756137605619.jpg` — 3.243.470 byte, 1831×3352,
-  mtime 2025-08-25 23:00:05 +07:00. Nama file epoch = hasil export Adobe
-  Lightroom 10.5.1; `DateTimeOriginal` sudah hilang, `Software` = Lightroom.
-- EXIF: Make `samsung`, Model `Galaxy A35 5G`, Exposure Time `10` detik,
-  F 1.8, ISO 800, Focal Length 4,7 mm (25 mm eq.).
-- Watermark tertanam di piksel: `Galaxy A35 5G` / `35mm f/1.8 10s ISO800`
-  + logo SAMSUNG. Watermark menulis 35 mm, EXIF menulis 25 mm eq. —
-  keduanya dicatat apa adanya.
-- Isi: langit malam berbintang; awan di bawah tampak halus — konsisten
-  dengan integrasi beberapa detik. Adegan segelap ini dalam 100 ms @ ISO800
-  akan jauh lebih gelap.
-- Lokasi tidak lazim: root `DCIM/`, bukan `DCIM/Camera/`. Scan 1053 foto di
-  `DCIM/Camera` tidak menemukan satu pun eksposur ≥ 1 detik (terlama 1/4 dtk).
+- Foto: `/sdcard/DCIM/Camera/20261220_143534.jpg` (4080×3060; nama file =
+  waktu mulai shot, 14:35:34).
+- EXIF: Exposure Time `10` detik, F 1.8, ISO 50, 4,7 mm (25 mm eq.),
+  Software `A356EXXS5CYJ1` (firmware — ditulis kamera bawaan, bukan export
+  pihak ketiga).
+- Bukti fisik: adegan indoor, tapi gambar **meledak putih** (mean luma 211,
+  highlight clipping 0–255). Adegan segini di ISO50/F1.8 normalnya cukup
+  ±1/60 dtk; 10 dtk = ±600× kelebihan. Exposure diterapkan secara fisik,
+  bukan sekadar echo EXIF.
+- Logcat jendela shot:
+  - `14:35:34.293 SoundManager: LONG_EXPOSURE_SHUTTER_START`
+  - `14:35:34.421 WNC]VendorCaptureFrameSelecto: LongExposureShot camIndex:0 exposureTime:10000000 captureCount:1` (satuan µs → 10 dtk, capture tunggal)
+  - `14:35:44.790 SoundManager: LONG_EXPOSURE_SHUTTER_STOP`
+  - Jeda START→STOP = **10,5 detik** — pengukuran waktu independen yang cocok
+    dengan exposure 10 dtk.
 
-## 2. Kamera bawaan punya jalur long-exposure khusus (terverifikasi dari dex)
+## 2. Foto lama pendukung (terverifikasi)
 
-Sumber: `/system/priv-app/SamsungCamera/SamsungCamera.apk` → `classes3.dex`
-(ekstraksi di `$PREFIX/tmp/opencode/samsungcam/`): `TakePictureRequest`,
-`isLongExposureShot`, `MakerPublicKey`, `NATIVE_COMMAND_SET_EXPOSURE_TIME`,
-`setExposureTime` (menangani `SENSOR_EXPOSURE_TIME`), plus graph
-`com.samsung.android.camera.core2.*`. Riset pihak ketiga
-(github.com/illusionyy/SamsungCamera-Research) mencatat konstanta
-`0xf4240 = 10 seconds` di cabang `isLongExposureShot()`.
+- `/sdcard/DCIM/1756137605619.jpg` — 2025-08-25, langit malam berbintang,
+  EXIF Exposure Time `10` dtk, ISO 800, F 1.8; watermark tertanam di piksel:
+  `Galaxy A35 5G` / `35mm f/1.8 10s ISO800` + logo SAMSUNG. Export Lightroom
+  (nama epoch, `DateTimeOriginal` hilang), mean luma 51,6.
+- Catatan: scan 1053 foto di `DCIM/Camera` sebelum ini tidak menemukan satu
+  pun eksposur ≥ 1 detik (terlama 1/4 dtk) — foto 10 dtk memang langka.
 
-## 3. Aplikasi pihak ketiga tetap di-clamp HAL (terverifikasi dari run probe)
+## 3. Vendor key 80070005 — terverifikasi dari dumpsys
+
+Dari `dumpsys media.camera`:
+
+- Publik: `android.sensor.info.exposureTimeRange (f0003) = [30000, 100000000]`
+  ns (30 µs–100 ms) — inilah yang diiklankan ke aplikasi pihak ketiga.
+- Vendor: `samsung.android.sensor.info.exposureTimeRange (80070005) =
+  [166667, 10000000000]` ns (0,167 ms–10 dtk), tipe int64[2], section
+  `samsung.android.sensor.info`. (Angka lama "166.667 µs" pada catatan sesi
+  sebelumnya salah satuan — yang benar ns.)
+- Deskriptor tag vendor juga memuat `0x8006000e (exposureTimeInternal)`,
+  `0x80060002 (wdrExposureTime)`, `0x8006000f (sensitivityInternal)` di
+  section `samsung.android.sensor` — kandidat status/kontrol exposure internal.
+
+## 4. Aplikasi pihak ketiga tetap di-clamp HAL (terverifikasi dari run probe)
 
 `/sdcard/Download/rawprobe-1220-132629.txt` (2026-12-20):
 
@@ -45,11 +62,21 @@ Maks yang diiklankan hanya 100 ms. Nilai 10 detik hanya di-echo (`dilapor`);
 25 dan AE mati → HAL menerima lalu mem clamp sendiri. Klaim
 "`dilapor == minta` berarti eksposur diterapkan" terbukti salah.
 
+## 5. Jalur kamera bawaan di dex (terverifikasi)
+
+Sumber: `/system/priv-app/SamsungCamera/SamsungCamera.apk` → `classes3.dex`
+(ekstraksi di `$PREFIX/tmp/opencode/samsungcam/`): `TakePictureRequest`,
+`isLongExposureShot`, `MakerPublicKey`, `NATIVE_COMMAND_SET_EXPOSURE_TIME`,
+`setExposureTime` (menangani `SENSOR_EXPOSURE_TIME`), plus graph
+`com.samsung.android.camera.core2.*`. Riset pihak ketiga
+(github.com/illusionyy/SamsungCamera-Research) mencatat konstanta
+`0xf4240 = 10 seconds` di cabang `isLongExposureShot()`.
+
 ## Belum terverifikasi
 
-- Angka "vendor key 80070005" (rentang 166.667 µs–10 s) tidak ada di repo,
-  dex, maupun `resources.arsc`; sumbernya hanya ringkasan sesi lama.
+- Key kontrol mana yang benar-benar dibuka kamera bawaan: logcat pada
+  verbosity default tidak mencatat request metadata (`setExposureTime` dan
+  `SENSOR_EXPOSURE_TIME` nihil di log). Perlu log verbosity HAL atau
+  penelusuran field `MakerPublicKey` di dex.
 - Kode HAL (`.so`) yang menerapkan 10 detik belum dibuka — analisis statis
-  berhenti di dex.
-- Langkah penutup yang belum dijalankan: rekam logcat saat kamera bawaan
-  memotret Pro 10 detik untuk melihat key/tag yang benar-benar dikirim.
+  berhenti di dex + dumpsys.
