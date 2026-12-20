@@ -532,6 +532,7 @@ class MainActivity : ComponentActivity() {
         log("  diiklankan eksposur=${expRange?.lower}-${expRange?.upper}ns" +
                 "  frameDurasi=$minFd-${maxFdRaw}ns" +
                 "  sensitivitas=${sensRange?.lower}-${sensRange?.upper}")
+        log("  sessionKeys=" + (ch.get(CameraCharacteristics.REQUEST_AVAILABLE_SESSION_KEYS)?.contentToString() ?: "-"))
         if (expRange == null || maxFdRaw == null || size == null) {
             log("  data tidak lengkap — tes dilewati")
             done(); return
@@ -610,6 +611,7 @@ class MainActivity : ComponentActivity() {
                 b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, want)
 
                 b.set(CaptureRequest.SENSOR_FRAME_DURATION, want)
+                b.set(CaptureRequest.Key("samsung.android.control.shootingMode", Integer.TYPE), 5)
 
                 session!!.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
