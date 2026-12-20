@@ -850,7 +850,7 @@ class MainActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .aspectRatio(4f/3f)
                             .clip(RoundedCornerShape(12.dp)),
-                        contentScale = ContentScale.CenterCrop
+                        contentScale = ContentScale.Crop
                     )
                     Spacer(Modifier.height(12.dp))
                 }
