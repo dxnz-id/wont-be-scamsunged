@@ -87,6 +87,8 @@ class MainActivity : ComponentActivity() {
 
         private const val DETIK_PER_KAMERA = 20L
 
+        private const val HANYA_EKSPOSUR = true
+
         private val STAGE_TITLE = mapOf(
             "codecs" to "Daftar codec",
             "cameraQuery" to "Karakteristik kamera",
@@ -172,22 +174,24 @@ class MainActivity : ComponentActivity() {
         log("device=${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         log("camera permission=$hasCameraPermission")
 
-        val rawIds = if (hasCameraPermission) rawCameras() else emptyList()
-        stageTotal.value = if (hasCameraPermission) 4 + rawIds.size else 3
+        val rawIds = if (hasCameraPermission && !HANYA_EKSPOSUR) rawCameras() else emptyList()
+        stageTotal.value = if (HANYA_EKSPOSUR) 1 else if (hasCameraPermission) 4 + rawIds.size else 3
 
-        step("codecs") { testCodecs() }
-        step("cameraQuery") { testCameraQuery() }
+        if (!HANYA_EKSPOSUR) {
+            step("codecs") { testCodecs() }
+            step("cameraQuery") { testCameraQuery() }
+        }
 
         if (hasCameraPermission) {
 
-            if (rawIds.isEmpty()) log("tidak ada kamera yang mengekspos RAW_SENSOR")
+            if (rawIds.isEmpty() && !HANYA_EKSPOSUR) log("tidak ada kamera yang mengekspos RAW_SENSOR")
 
             fun jalankan(i: Int) {
                 if (i >= rawIds.size) {
 
                     fun akhir() {
                         normalEnd = true
-                        step("bandwidth") { testBandwidth() }
+                        if (!HANYA_EKSPOSUR) step("bandwidth") { testBandwidth() }
                         finishUp()
                         finished.value = true
                     }
@@ -215,7 +219,7 @@ class MainActivity : ComponentActivity() {
         } else {
             log("RAW test dilewati: izin CAMERA tidak diberikan")
             normalEnd = true
-            step("bandwidth") { testBandwidth() }
+            if (!HANYA_EKSPOSUR) step("bandwidth") { testBandwidth() }
             finishUp()
             finished.value = true
         }
