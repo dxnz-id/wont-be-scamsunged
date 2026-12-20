@@ -12,4 +12,9 @@ grep -q 'if (halFrames == 0)' "$f" || { echo "FAIL: settings must be read once, 
 grep -q 'fun shutterStr' "$f" || { echo "FAIL: shutter humanizer missing"; exit 1; }
 grep -q 'camInfo.value = emptyList()' "$f" || { echo "FAIL: camInfo not reset per stage"; exit 1; }
 
-echo "PASS: camera settings captured on screen"
+grep -q 'headlineSmall' "$f" || { echo "FAIL: stage header not prominent"; exit 1; }
+grep -q 'labelLarge' "$f" || { echo "FAIL: timer style missing"; exit 1; }
+grep -q 'CircleShape' "$f" || { echo "FAIL: stage map missing"; exit 1; }
+grep -q 'horizontalScroll' "$f" || { echo "FAIL: stage map must not overflow"; exit 1; }
+
+echo "PASS: probe UI structure present"

@@ -31,11 +31,22 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Alignment
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -793,30 +805,85 @@ class MainActivity : ComponentActivity() {
             }
         }
         val mmss = String.format(Locale.US, "%02d:%02d", tick.value / 60, tick.value % 60)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(state)
-                .padding(16.dp)
-        ) {
-            if (thumbnail.value != null) {
-                Image(
-                    bitmap = thumbnail.value!!.asImageBitmap(),
-                    contentDescription = null
-                )
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value}",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stageTitle.value,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = mmss,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                StageMap()
             }
-            Text(
-                text = "TAHAP ${stageIndex.value} DARI ${stageTotal.value} · ${stageTitle.value} · $mmss",
-                style = MaterialTheme.typography.titleSmall
-            )
-            if (finished.value && normalEnd) {
-                Summary()
-            } else {
-                Text(
-                    text = logText.value + extraText.value,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(state)
+                    .padding(horizontal = 16.dp)
+            ) {
+                if (thumbnail.value != null) {
+                    Image(
+                        bitmap = thumbnail.value!!.asImageBitmap(),
+                        contentDescription = null
+                    )
+                }
+                if (finished.value && normalEnd) {
+                    Summary()
+                } else {
+                    Text(
+                        text = logText.value + extraText.value,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun StageMap() {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            for (i in 1..stageTotal.value) {
+                val done = finished.value || i < stageIndex.value
+                val current = !finished.value && i == stageIndex.value
+                val bg = when {
+                    done -> MaterialTheme.colorScheme.primary
+                    current -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+                val fg = when {
+                    done -> MaterialTheme.colorScheme.onPrimary
+                    current -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(bg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (done) "✓" else "$i",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg
+                    )
+                }
             }
         }
     }
