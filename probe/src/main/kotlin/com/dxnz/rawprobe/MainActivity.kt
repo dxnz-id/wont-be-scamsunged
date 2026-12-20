@@ -34,7 +34,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -725,7 +726,9 @@ class MainActivity : ComponentActivity() {
         val fd = result.get(CaptureResult.SENSOR_FRAME_DURATION)
         val ae = result.get(CaptureResult.CONTROL_AE_STATE)
         val focus = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
-        val gainsStr = gains?.joinToString("/") { String.format(Locale.US, "%.1f", it.toFloat()) }
+        val gainsStr = gains?.let {
+            String.format(Locale.US, "%.1f/%.1f/%.1f/%.1f", it.red, it.greenEven, it.greenOdd, it.blue)
+        }
         val awbNames = constMap(CameraMetadata::class.java, "CONTROL_AWB_STATE_")
         val aeNames = constMap(CameraMetadata::class.java, "CONTROL_AE_STATE_")
         return listOf(

@@ -29,4 +29,7 @@ grep -q 'errorContainer' "$f" || { echo "FAIL: verdict has no failure color"; ex
 grep -q 'secondaryContainer' "$f" || { echo "FAIL: verdict banner colors missing"; exit 1; }
 grep -q 'CardDefaults.cardColors' "$f" || { echo "FAIL: verdict banner colors missing"; exit 1; }
 
+grep -q 'import androidx.compose.ui.Alignment' "$f" || { echo "FAIL: Alignment import missing — StageMap will not compile"; exit 1; }
+grep -q 'import androidx.compose.foundation.layout.fillMaxWidth' "$f" || { echo "FAIL: fillMaxWidth import missing"; exit 1; }
+
 echo "PASS: probe UI structure present"
