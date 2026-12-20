@@ -15,6 +15,7 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
 import android.media.MediaCodecInfo
@@ -656,7 +657,7 @@ class MainActivity : ComponentActivity() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
                     try {
-                        camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                        val sessCb = object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(s: CameraCaptureSession) {
                                 session = s
                                 tembak(0)
@@ -666,7 +667,22 @@ class MainActivity : ComponentActivity() {
                                 log("  configure sesi eksposur GAGAL")
                                 selesai("sesi gagal")
                             }
-                        }, handler)
+                        }
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            val sc = SessionConfiguration(
+                                SessionConfiguration.SESSION_REGULAR,
+                                listOf(reader.surface),
+                                { r -> handler.post(r) },
+                                sessCb
+                            )
+                            val pb = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                            pb.set(CaptureRequest.Key("samsung.android.control.shootingMode", Integer.TYPE), 5)
+                            sc.sessionParameters = pb.build()
+                            camera.createCaptureSession(sc)
+                            log("  sesi eksposur: shootingMode=5 dikirim sebagai session parameter")
+                        } else {
+                            camera.createCaptureSession(listOf(reader.surface), sessCb, handler)
+                        }
                     } catch (t: Throwable) {
                         log("  createCaptureSession eksposur gagal: $t")
                         selesai("sesi gagal dibuat")
