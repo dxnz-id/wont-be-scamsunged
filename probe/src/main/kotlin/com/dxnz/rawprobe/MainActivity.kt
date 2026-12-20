@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
     private val stageTotal = mutableStateOf(0)
     private val stageTitle = mutableStateOf("")
     private val thumbnail = mutableStateOf<Bitmap?>(null)
+    private val camInfo = mutableStateOf(listOf<Pair<String, String>>())
     private val stageResults = mutableStateOf(listOf<Pair<String, String>>())
     private val finalVerdict = mutableStateOf("")
     private val finished = mutableStateOf(false)
@@ -208,6 +210,7 @@ class MainActivity : ComponentActivity() {
         stageTitle.value = title
         stageIndex.value = stageIndex.value + 1
         thumbnail.value = null
+        camInfo.value = emptyList()
     }
 
     private fun step(label: String, body: () -> Unit) {
@@ -361,6 +364,7 @@ class MainActivity : ComponentActivity() {
 
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
+                if (halFrames == 0) setCamInfo(camFields(result))
                 halFrames++
             }
 
@@ -587,6 +591,7 @@ class MainActivity : ComponentActivity() {
                         s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult
                     ) {
                         if (settled || finished) return
+                        setCamInfo(camFields(result))
                         val reported = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
                         val fdReported = result.get(CaptureResult.SENSOR_FRAME_DURATION)
                         val t0 = System.nanoTime()
@@ -689,6 +694,32 @@ class MainActivity : ComponentActivity() {
             .filter { it.type == Int::class.javaPrimitiveType && it.name.startsWith(prefix) }
             .mapNotNull { fld -> try { fld.getInt(null) to fld.name } catch (e: Exception) { null } }
             .toMap()
+
+    private fun setCamInfo(v: List<Pair<String, String>>) {
+        if (v != camInfo.value) camInfo.value = v
+    }
+
+    private fun camFields(result: TotalCaptureResult): List<Pair<String, String>> {
+        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+        val ns = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
+        val awb = result.get(CaptureResult.CONTROL_AWB_STATE)
+        val fd = result.get(CaptureResult.SENSOR_FRAME_DURATION)
+        val ae = result.get(CaptureResult.CONTROL_AE_STATE)
+        val focus = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        val gainsStr = gains?.joinToString("/") { String.format(Locale.US, "%.1f", it.toFloat()) }
+        val awbNames = constMap(CameraMetadata::class.java, "CONTROL_AWB_STATE_")
+        val aeNames = constMap(CameraMetadata::class.java, "CONTROL_AE_STATE_")
+        return listOf(
+            "ISO" to (iso?.toString() ?: "-"),
+            "Shutter" to (if (ns == null) "-" else "${ns}ns · ${shutterStr(ns)}"),
+            "WB" to (if (gainsStr == null) "-" else "R$gainsStr · " +
+                    (awb?.let { awbNames[it]?.removePrefix("CONTROL_AWB_STATE_") ?: it.toString() } ?: "-")),
+            "Frame" to (if (fd == null) "-" else "${fd}ns · ${f(1e9 / fd)} fps"),
+            "AE" to (ae?.let { aeNames[it]?.removePrefix("CONTROL_AE_STATE_") ?: it.toString() } ?: "-"),
+            "Fokus" to (focus?.let { "$it m" } ?: "-")
+        )
+    }
 
     private fun log(line: String) {
         sb.append(line).append('\n')
@@ -843,6 +874,13 @@ private val LUMA_LINE = Regex("minta=(\\d+)ns\\s+dilapor=(-?\\d+)ns.*luma=([0-9.
 private val THERMAL_LINE = Regex("thermal\\s*: sebelum=(-?\\d+) sesudah=(-?\\d+)")
 private val STARVED_LINE = Regex("starved=(\\d+)")
 private val FAILED_LINE = Regex("onCaptureFailed=(\\d+)")
+
+fun shutterStr(ns: Long?): String {
+    if (ns == null || ns <= 0L) return "-"
+    return if (ns >= 1_000_000_000L)
+        String.format(Locale.US, "%.1f", ns / 1e9) + " dtk"
+    else "1/" + Math.round(1e9 / ns) + " dtk"
+}
 
 fun verdictOf(log: String): String {
     val lines = log.lines()

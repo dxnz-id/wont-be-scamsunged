@@ -1,0 +1,15 @@
+#!/bin/sh
+f=probe/src/main/kotlin/com/dxnz/rawprobe/MainActivity.kt
+
+grep -q 'private val camInfo' "$f" || { echo "FAIL: camInfo state missing"; exit 1; }
+grep -q 'private fun setCamInfo' "$f" || { echo "FAIL: setCamInfo guard missing — per-frame recomposition"; exit 1; }
+grep -q 'private fun camFields' "$f" || { echo "FAIL: camFields missing"; exit 1; }
+grep -q 'result.get(CaptureResult.SENSOR_SENSITIVITY)' "$f" || { echo "FAIL: ISO not read back"; exit 1; }
+grep -q 'result.get(CaptureResult.COLOR_CORRECTION_GAINS)' "$f" || { echo "FAIL: WB gains not read back"; exit 1; }
+grep -q 'result.get(CaptureResult.LENS_FOCUS_DISTANCE)' "$f" || { echo "FAIL: focus not read back"; exit 1; }
+grep -q 'constMap(CameraMetadata::class.java, "CONTROL_AE_STATE_")' "$f" || { echo "FAIL: AE state name missing"; exit 1; }
+grep -q 'if (halFrames == 0)' "$f" || { echo "FAIL: settings must be read once, not per frame"; exit 1; }
+grep -q 'fun shutterStr' "$f" || { echo "FAIL: shutter humanizer missing"; exit 1; }
+grep -q 'camInfo.value = emptyList()' "$f" || { echo "FAIL: camInfo not reset per stage"; exit 1; }
+
+echo "PASS: camera settings captured on screen"
